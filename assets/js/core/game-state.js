@@ -85,9 +85,7 @@ export class GameState {
             this.playerManager.initializePlayers(config.players);
         }
 
-        if (config.enableTimer && config.timeLimit) {
-            this.playerManager.initializeTurnTimer(config.timeLimit);
-        }
+        // The turn timer lives outside the state (see turn-timer.js).
 
         if (config.initialTiles) {
             this.initializeBoard(config.initialTiles);
@@ -319,7 +317,6 @@ export class GameState {
         const nextPlayer = this.playerManager.nextTurn();
         this.selectedTile = null;
         this.currentRotation = 0;
-        this.playerManager.restartTurnTimer();
 
         this.emit('turnChange', nextPlayer);
 
@@ -377,7 +374,6 @@ export class GameState {
         this.state.ended = true;
         this.state.finalScores = finalScores;
 
-        this.playerManager.stopTurnTimer();
         this.emit('gameEnd', finalScores);
     }
 

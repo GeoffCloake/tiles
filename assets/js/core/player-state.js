@@ -42,9 +42,6 @@ export function normalizePlayer(obj) {
 export class PlayerManager {
     constructor(gameState) {
         this.gameState = gameState;
-        this.turnTimer = null;
-        this.timerEnabled = false;
-        this.timeLimit = 0;
     }
 
     // Players and turn live in the game's plain state.
@@ -96,39 +93,6 @@ export class PlayerManager {
         return this.getCurrentPlayer();
     }
 
-    initializeTurnTimer(timeLimit) {
-        this.timeLimit = timeLimit || 0;
-        this.timerEnabled = this.timeLimit > 0;
-        this.restartTurnTimer();
-    }
-
-    // Give the current player a full turn. Called on every turn change
-    // (place, skip, expiry). No-op when the timer is disabled.
-    restartTurnTimer() {
-        this.stopTurnTimer();
-        if (!this.timerEnabled || this.gameState._ended) return;
-
-        let timeLeft = this.timeLimit;
-        this.gameState.emit('turnTimerUpdate', timeLeft);
-        this.turnTimer = setInterval(() => {
-            timeLeft--;
-            this.gameState.emit('turnTimerUpdate', timeLeft);
-
-            if (timeLeft <= 0) {
-                this.stopTurnTimer();
-                // Expiry is a pass: same path as Skip (counts toward a full
-                // round of passes, then GameState.nextTurn()).
-                this.skipTurn();
-            }
-        }, 1000);
-    }
-
-    stopTurnTimer() {
-        if (this.turnTimer) {
-            clearInterval(this.turnTimer);
-            this.turnTimer = null;
-        }
-    }
 
     replaceTile(playerId, oldTileId, newTile) {
         const player = this.players.find(p => p.id === playerId);

@@ -11,10 +11,11 @@ import { StreetScoring } from './scoring/street-scoring.js?v=4.43';
 import { BoardManager } from './ui/board-manager.js?v=4.22';
 import { RackManager } from './ui/rack-manager.js?v=4.43';
 import { SetupManager } from './ui/setup-manager.js?v=4.24';
-import { PlayerUIManager } from './ui/player-ui.js?v=4.42';
+import { PlayerUIManager } from './ui/player-ui.js?v=4.43';
 import { TournamentManager } from './core/tournament.js';
 import { OnlineManager } from './net/online-manager.js?v=4.43';
 import { AIController } from './core/ai-player.js?v=4.43';
+import { TurnTimer } from './core/turn-timer.js?v=4.43';
 
 class Game {
   constructor() {
@@ -35,6 +36,7 @@ class Game {
     this._lastPlacedCell = null;
     this.online = null; // OnlineManager, set in initialize()
     this.ai = null;     // AIController, set in initialize()
+    this.turnTimer = new TurnTimer(); // outside GameState; rebound per game
   }
 
   async initialize() {
@@ -248,7 +250,7 @@ class Game {
   async _buildGame(cfg) {
     // Stop the previous game's turn timer so it can't keep ticking (and
     // advancing turns) behind the new game.
-    this.gameState?.playerManager?.stopTurnTimer();
+    this.turnTimer.detach();
 
     const tileSet = this.registry.getTileSet(cfg.tileSet);
     const ruleset = this.registry.getRuleset(cfg.ruleset);
@@ -297,8 +299,6 @@ class Game {
       rackSize: cfg.rackSize,
       maxTilesPerPlayer: cfg.maxTilesPerPlayer || 0,
       players: cfg.players,
-      enableTimer: cfg.enableTimer,
-      timeLimit: cfg.timeLimit,
       specialStartTiles: cfg.specialStartTiles || null,
       seed: cfg.seed, // undefined = fresh random seed
       rulesConfig: this._rulesConfig(cfg),
@@ -354,6 +354,9 @@ class Game {
     // Hand any computer-controlled seats to the AI. Harmless online (the
     // controller stands down while a network match is active).
     this.ai?.attach(this.gameState);
+
+    // Turn timer (local games; online matches run without one).
+    this.turnTimer.attach(this.gameState, cfg.enableTimer ? cfg.timeLimit : 0);
 
     // Sync button states: settings buttons are locked for non-host online players
     // because scoring/config changes on their device would affect their turn's
@@ -559,7 +562,7 @@ class Game {
   // Joiner path: build scaffolding WITHOUT dealing (no players/initialTiles),
   // then adopt the host's snapshot and initialise the managers once.
   buildJoinedGame(config, snapshot) {
-    this.gameState?.playerManager?.stopTurnTimer();
+    this.turnTimer.detach();
 
     const tileSet = this.registry.getTileSet(config.tileSet);
     const ruleset = this.registry.getRuleset(config.ruleset);

@@ -31,9 +31,8 @@ export class PlayerUIManager {
     this.gameState = gameState;
     this.updatePlayerList();
     this.setupGameStateListeners();
-    // Show the new game's full turn time (or clear a previous game's timer).
-    const pm = gameState.playerManager;
-    this.updateTurnTimer(pm?.timerEnabled ? pm.timeLimit : 0);
+    // Clear a previous game's timer; the TurnTimer shows the new game's time.
+    this.updateTurnTimer(0);
   }
 
   setupGameStateListeners() {
