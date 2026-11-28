@@ -11,7 +11,6 @@ export class PlayerUIManager {
     this.currentPlayerDisplay = document.getElementById('current-player-display');
     this.turnTimer = document.getElementById('turn-timer');
     this.skipTurnButton = document.getElementById('skip-turn');
-    this.playerNamesContainer = document.getElementById('player-names-container');
 
     this.gameState = null;
     this.config = config || {};
@@ -24,12 +23,6 @@ export class PlayerUIManager {
     if (this.skipTurnButton) {
       this.skipTurnButton.addEventListener('click', () => {
         if (this.config.onSkipTurn) this.config.onSkipTurn();
-      });
-    }
-    const playerCountSelect = document.getElementById('player-count');
-    if (playerCountSelect) {
-      playerCountSelect.addEventListener('change', (e) => {
-        this.updatePlayerNameInputs(parseInt(e.target.value, 10));
       });
     }
   }
@@ -139,27 +132,6 @@ export class PlayerUIManager {
   updateTurnTimer(timeLeft) {
     if (!this.turnTimer) return;
     this.turnTimer.textContent = timeLeft > 0 ? `Time: ${timeLeft}s` : '';
-  }
-
-  updatePlayerNameInputs(playerCount) {
-    if (!this.playerNamesContainer) return;
-
-    this.playerNamesContainer.innerHTML = '';
-    for (let i = 1; i <= playerCount; i++) {
-      const g = document.createElement('div');
-      g.className = 'player-name-input';
-      g.innerHTML = `
-        <label for="player-${i}-name">Player ${i} Name:</label>
-        <input type="text" id="player-${i}-name" name="player-${i}-name" placeholder="Enter name" value="Player ${i}">
-        <select id="player-${i}-ai" class="player-ai-select" title="Who controls this player">
-          <option value="">🧑 Human</option>
-          <option value="easy">🤖 Computer · Easy</option>
-          <option value="normal">🤖 Computer · Normal</option>
-          <option value="hard">🤖 Computer · Hard</option>
-        </select>
-      `;
-      this.playerNamesContainer.appendChild(g);
-    }
   }
 
   getPlayerNames() {
