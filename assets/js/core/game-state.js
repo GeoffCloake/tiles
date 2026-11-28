@@ -246,6 +246,7 @@ export class GameState {
         const nextPlayer = this.playerManager.nextTurn();
         this.selectedTile = null;
         this.currentRotation = 0;
+        this.playerManager.restartTurnTimer();
 
         this.emit('turnChange', nextPlayer);
 

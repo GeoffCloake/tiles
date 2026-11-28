@@ -67,6 +67,8 @@ export class PlayerManager {
         this.players = [];
         this.currentPlayerIndex = 0;
         this.turnTimer = null;
+        this.timerEnabled = false;
+        this.timeLimit = 0;
     }
 
     initializePlayers(playerConfigs) {
@@ -113,23 +115,28 @@ export class PlayerManager {
     }
 
     initializeTurnTimer(timeLimit) {
-        if (this.turnTimer) {
-            clearInterval(this.turnTimer);
-            this.turnTimer = null;
-        }
+        this.timeLimit = timeLimit || 0;
+        this.timerEnabled = this.timeLimit > 0;
+        this.restartTurnTimer();
+    }
 
-        if (!timeLimit) return;
+    // Give the current player a full turn. Called on every turn change
+    // (place, skip, expiry). No-op when the timer is disabled.
+    restartTurnTimer() {
+        this.stopTurnTimer();
+        if (!this.timerEnabled || this.gameState._ended) return;
 
-        let timeLeft = timeLimit;
+        let timeLeft = this.timeLimit;
+        this.gameState.emit('turnTimerUpdate', timeLeft);
         this.turnTimer = setInterval(() => {
             timeLeft--;
             this.gameState.emit('turnTimerUpdate', timeLeft);
 
             if (timeLeft <= 0) {
-                clearInterval(this.turnTimer);
-                this.nextTurn();
-                this.initializeTurnTimer(timeLimit);
-                this.gameState.emit('turnChange', this.getCurrentPlayer());
+                this.stopTurnTimer();
+                // Route through GameState so selection is cleared, the timer
+                // restarts and game-over is checked like any other turn change.
+                this.gameState.nextTurn();
             }
         }, 1000);
     }
@@ -179,9 +186,7 @@ export class PlayerManager {
         const nextPlayer = this.nextTurn();
         this.gameState.emit('turnChange', nextPlayer);
 
-        if (this.turnTimer) {
-            this.initializeTurnTimer(this.timeLimit);
-        }
+        this.restartTurnTimer();
 
         // Online: a skip advances the turn — broadcast the new state.
         this.gameState.onLocalCommit?.();

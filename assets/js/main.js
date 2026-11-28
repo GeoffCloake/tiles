@@ -247,6 +247,10 @@ class Game {
   }
 
   async _buildGame(cfg) {
+    // Stop the previous game's turn timer so it can't keep ticking (and
+    // advancing turns) behind the new game.
+    this.gameState?.playerManager?.stopTurnTimer();
+
     const tileSet = this.registry.getTileSet(cfg.tileSet);
     const ruleset = this.registry.getRuleset(cfg.ruleset);
     const scoringSystem = this.registry.getScoringSystemForTileSet(cfg.tileSet);
@@ -542,6 +546,8 @@ class Game {
   // Joiner path: build scaffolding WITHOUT dealing (no players/initialTiles),
   // then adopt the host's snapshot and initialise the managers once.
   buildJoinedGame(config, snapshot) {
+    this.gameState?.playerManager?.stopTurnTimer();
+
     const tileSet = this.registry.getTileSet(config.tileSet);
     const ruleset = this.registry.getRuleset(config.ruleset);
     const scoringSystem = this.registry.getScoringSystemForTileSet(config.tileSet);
