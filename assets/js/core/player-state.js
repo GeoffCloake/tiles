@@ -67,6 +67,8 @@ export class PlayerManager {
         this.players = [];
         this.currentPlayerIndex = 0;
         this.turnTimer = null;
+        this.timerEnabled = false;
+        this.timeLimit = 0;
     }
 
     initializePlayers(playerConfigs) {
@@ -113,23 +115,28 @@ export class PlayerManager {
     }
 
     initializeTurnTimer(timeLimit) {
-        if (this.turnTimer) {
-            clearInterval(this.turnTimer);
-            this.turnTimer = null;
-        }
+        this.timeLimit = timeLimit || 0;
+        this.timerEnabled = this.timeLimit > 0;
+        this.restartTurnTimer();
+    }
 
-        if (!timeLimit) return;
+    // Give the current player a full turn. Called on every turn change
+    // (place, skip, expiry). No-op when the timer is disabled.
+    restartTurnTimer() {
+        this.stopTurnTimer();
+        if (!this.timerEnabled || this.gameState._ended) return;
 
-        let timeLeft = timeLimit;
+        let timeLeft = this.timeLimit;
+        this.gameState.emit('turnTimerUpdate', timeLeft);
         this.turnTimer = setInterval(() => {
             timeLeft--;
             this.gameState.emit('turnTimerUpdate', timeLeft);
 
             if (timeLeft <= 0) {
-                clearInterval(this.turnTimer);
-                this.nextTurn();
-                this.initializeTurnTimer(timeLimit);
-                this.gameState.emit('turnChange', this.getCurrentPlayer());
+                this.stopTurnTimer();
+                // Expiry is a pass: same path as Skip (counts toward a full
+                // round of passes, then GameState.nextTurn()).
+                this.skipTurn();
             }
         }, 1000);
     }
@@ -176,11 +183,17 @@ export class PlayerManager {
     }
 
     skipTurn() {
-        const nextPlayer = this.nextTurn();
-        this.gameState.emit('turnChange', nextPlayer);
+        const gs = this.gameState;
+        if (gs._ended) return;
 
-        if (this.turnTimer) {
-            this.initializeTurnTimer(this.timeLimit);
+        // Every player passed in a row: nobody is going to move, end the game.
+        gs.consecutiveSkips = (gs.consecutiveSkips || 0) + 1;
+        if (gs.consecutiveSkips >= this.players.length) {
+            gs.endGame();
+        } else {
+            // Clears selection, restarts the timer, emits turnChange and
+            // checks game-over, exactly as after a placement.
+            gs.nextTurn();
         }
 
         // Online: a skip advances the turn — broadcast the new state.

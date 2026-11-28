@@ -1,18 +1,18 @@
 // assets/js/main.js
-const VERSION = '4.41';
+const VERSION = '4.42';
 
 import { GameRegistry } from './core/game-registry.js';
-import { GameState } from './core/game-state.js?v=4.26';
-import { Player } from './core/player-state.js?v=4.23';
+import { GameState } from './core/game-state.js?v=4.42';
+import { Player } from './core/player-state.js?v=4.42';
 import { StreetsTileSet } from './tile-sets/streets-tileset.js?v=4.23';
 import { ShapesTileSet } from './tile-sets/shapes-tileset.js';
 import { BasicRuleset } from './rules/basic-rules.js?v=4.09';
 import { StandardScoring } from './scoring/standard-scoring.js';
-import { StreetScoring } from './scoring/street-scoring.js?v=4.22';
+import { StreetScoring } from './scoring/street-scoring.js?v=4.42';
 import { BoardManager } from './ui/board-manager.js?v=4.22';
-import { RackManager } from './ui/rack-manager.js?v=4.15';
+import { RackManager } from './ui/rack-manager.js?v=4.42';
 import { SetupManager } from './ui/setup-manager.js?v=4.24';
-import { PlayerUIManager } from './ui/player-ui.js?v=4.05';
+import { PlayerUIManager } from './ui/player-ui.js?v=4.42';
 import { TournamentManager } from './core/tournament.js';
 import { OnlineManager } from './net/online-manager.js?v=4.36';
 import { AIController } from './core/ai-player.js?v=4.28';
@@ -247,6 +247,10 @@ class Game {
   }
 
   async _buildGame(cfg) {
+    // Stop the previous game's turn timer so it can't keep ticking (and
+    // advancing turns) behind the new game.
+    this.gameState?.playerManager?.stopTurnTimer();
+
     const tileSet = this.registry.getTileSet(cfg.tileSet);
     const ruleset = this.registry.getRuleset(cfg.ruleset);
     const scoringSystem = this.registry.getScoringSystemForTileSet(cfg.tileSet);
@@ -542,6 +546,8 @@ class Game {
   // Joiner path: build scaffolding WITHOUT dealing (no players/initialTiles),
   // then adopt the host's snapshot and initialise the managers once.
   buildJoinedGame(config, snapshot) {
+    this.gameState?.playerManager?.stopTurnTimer();
+
     const tileSet = this.registry.getTileSet(config.tileSet);
     const ruleset = this.registry.getRuleset(config.ruleset);
     const scoringSystem = this.registry.getScoringSystemForTileSet(config.tileSet);
@@ -595,6 +601,7 @@ class Game {
     const gs = this.gameState;
     gs.boardState = s.boardState;
     gs.firstMove = s.firstMove;
+    gs.consecutiveSkips = s.consecutiveSkips || 0;
     gs.playerManager.players = (s.players || []).map(p => Player.fromJSON(p));
     gs.playerManager.currentPlayerIndex = s.currentPlayerIndex || 0;
     gs._ended = !!snapshot.ended;

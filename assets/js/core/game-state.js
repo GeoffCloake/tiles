@@ -1,5 +1,5 @@
 // assets/js/core/game-state.js
-import { PlayerManager } from './player-state.js?v=4.23';
+import { PlayerManager } from './player-state.js?v=4.42';
 import { DEFAULT_BOARD_SIZE, DEFAULT_RACK_SIZE } from '../utils/game-utils.js';
 import { placeInitialTiles } from '../utils/initial-tiles-utils.js?v=4.21';
 
@@ -17,6 +17,8 @@ export class GameState {
         this.selectedTile = null;
         this.currentRotation = 0;
         this.firstMove = true;
+        // Passes in a row (skip or timer expiry). A full round of passes ends the game.
+        this.consecutiveSkips = 0;
 
         // Online play: when locked, local input (select/rotate/place) is ignored
         // because it isn't this device's turn. Set by the OnlineManager.
@@ -112,15 +114,8 @@ export class GameState {
 
         this.currentRotation = (this.currentRotation + 1) % 4;
 
-        const rotatedTile = {
-            ...this.selectedTile,
-            sides: [...this.selectedTile.sides],
-            rotation: this.currentRotation
-        };
-
-        for (let i = 0; i < this.currentRotation; i++) {
-            rotatedTile.sides.unshift(rotatedTile.sides.pop());
-        }
+        // Base sides + rotation: the ruleset applies the rotation (once).
+        const rotatedTile = { ...this.selectedTile, rotation: this.currentRotation };
 
         const validMoves = this.getValidMoves(rotatedTile);
 
@@ -234,6 +229,7 @@ export class GameState {
             this.firstMove = false;
         }
 
+        this.consecutiveSkips = 0;
         this.nextTurn();
 
         this.emit('tilePlaced', { position, tile: rotatedTile, score: score + claimScore, bonus: bonus + claimScore, breakdown, claimed });
@@ -253,6 +249,7 @@ export class GameState {
         const nextPlayer = this.playerManager.nextTurn();
         this.selectedTile = null;
         this.currentRotation = 0;
+        this.playerManager.restartTurnTimer();
 
         this.emit('turnChange', nextPlayer);
 
@@ -329,7 +326,8 @@ export class GameState {
             boardState: this.boardState,
             players: this.playerManager.players,
             currentPlayerIndex: this.playerManager.currentPlayerIndex,
-            firstMove: this.firstMove
+            firstMove: this.firstMove,
+            consecutiveSkips: this.consecutiveSkips
         };
     }
 
@@ -345,6 +343,7 @@ export class GameState {
         gameState.playerManager.players = json.players;
         gameState.playerManager.currentPlayerIndex = json.currentPlayerIndex;
         gameState.firstMove = json.firstMove;
+        gameState.consecutiveSkips = json.consecutiveSkips || 0;
 
         return gameState;
     }
