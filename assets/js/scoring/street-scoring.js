@@ -180,9 +180,20 @@ export class StreetScoring extends AdjacencyScoring {
     // Two-step process called after each tile placement:
     //   Step 1 — adjacent road play → claim (star, no background yet)
     //   Step 2 — BFS from player's centre 'squares' tile → connect (background colour)
-    // Both can fire on the same turn. Returns all tiles that need re-rendering.
+    // Both can fire on the same turn. Pure: the board is never modified.
+    // Returns [{ x, y, tile, connected? }] where `tile` is the updated copy
+    // the caller writes onto the board.
     claimBonusTiles(gameState, player, position) {
         const toRender = [];
+        const updated = new Map(); // "x,y" -> updated tile copy
+        const tileAt = (x, y) => updated.get(`${x},${y}`) || gameState.boardState[y]?.[x];
+        const update = (x, y, changes, connected = false) => {
+            const tile = { ...tileAt(x, y), ...changes };
+            updated.set(`${x},${y}`, tile);
+            const entry = toRender.find(c => c.x === x && c.y === y);
+            if (entry) { entry.tile = tile; if (connected) entry.connected = true; }
+            else toRender.push(connected ? { x, y, tile, connected: true } : { x, y, tile });
+        };
 
         // ── Step 1: adjacent road play → claim ────────────────────────────────
         if (position) {
@@ -201,16 +212,17 @@ export class StreetScoring extends AdjacencyScoring {
                 for (const { dx, dy, myEdge, theirEdge } of dirs) {
                     const nx = x + dx, ny = y + dy;
                     if (nx < 0 || nx >= gameState.boardSize || ny < 0 || ny >= gameState.boardSize) continue;
-                    const t = gameState.boardState[ny]?.[nx];
+                    const t = tileAt(nx, ny);
                     if (!t?.isBonusTile || t.claimed) continue;
 
                     const bonusSides = getRotatedSides(t);
 
                     if (placedSides[myEdge] === 'street' && bonusSides[theirEdge] === 'street') {
-                        t.claimed = true;
-                        t.isStarterTile = false; // no longer a neutral endpoint
-                        t.claimedByColor = player.color; // for star colour
-                        toRender.push({ x: nx, y: ny, tile: t });
+                        update(nx, ny, {
+                            claimed: true,
+                            isStarterTile: false,          // no longer a neutral endpoint
+                            claimedByColor: player.color,  // for star colour
+                        });
                     }
                 }
             }
@@ -222,7 +234,7 @@ export class StreetScoring extends AdjacencyScoring {
         const uncoloured = [];
         for (let cy = 0; cy < gameState.boardSize; cy++) {
             for (let cx = 0; cx < gameState.boardSize; cx++) {
-                const t = gameState.boardState[cy][cx];
+                const t = tileAt(cx, cy);
                 if (t?.isBonusTile && t.claimed && !t.backgroundColor) uncoloured.push({ x: cx, y: cy, tile: t });
             }
         }
@@ -233,12 +245,8 @@ export class StreetScoring extends AdjacencyScoring {
             );
             if (centerSquares.length) {
                 const reachable = this._streetReachableFrom(gameState, centerSquares, player.id);
-                for (const { x, y, tile } of uncoloured) {
-                    if (reachable.has(`${x},${y}`)) {
-                        tile.backgroundColor = player.color;
-                        if (!toRender.find(c => c.x === x && c.y === y)) toRender.push({ x, y, tile, connected: true });
-                        else toRender.find(c => c.x === x && c.y === y).connected = true;
-                    }
+                for (const { x, y } of uncoloured) {
+                    if (reachable.has(`${x},${y}`)) update(x, y, { backgroundColor: player.color }, true);
                 }
             }
         }

@@ -257,7 +257,9 @@ export class GameState {
         this.playerManager.updatePlayerScore(currentPlayer.id, score, bonus, breakdown);
 
         // Claim any bonus tiles now connected to this player's street path
+        // (scoring returns updated tile copies; the state is written here).
         const claimed = this.scoringSystem.claimBonusTiles?.(this, currentPlayer, position) ?? [];
+        for (const c of claimed) this.boardState[c.y][c.x] = c.tile;
 
         // Award points for newly claimed tiles (adjacent road play, step 1)
         let claimScore = 0;
