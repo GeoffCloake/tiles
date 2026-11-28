@@ -78,7 +78,7 @@ export class PlayerManager {
         );
 
         this.players = playerConfigs.map((config, index) => {
-            const player = new Player(config.name);
+            const player = new Player(config.name, `p${index}`);
 
             // Set player color
             const playerColor = playerColors[index];
@@ -97,7 +97,7 @@ export class PlayerManager {
 
             // Fill the rack with generated tiles (special tile types already counted)
             for (let j = 0; j < this.gameState.rackSize; j++) {
-                const tile = this.gameState.tileSet.generateTile(index, playerConfigs.length);
+                const tile = this.gameState.tileSet.generateTile(index, playerConfigs.length, this.gameState.tileCtx());
                 if (tile) player.addTile(tile);
             }
 
@@ -163,7 +163,7 @@ export class PlayerManager {
             centreSquare: { key: 'cross',     sides: ['street','street','street','street'],              centerPattern: 'squares'  },
         };
         const spec = specs[type] || specs.townSquare;
-        return { id: generateId(), key: spec.key, type: 'normal', sides: spec.sides, centerPattern: spec.centerPattern, isSpecialStart: true };
+        return { id: this.gameState.tileCtx().newId(), key: spec.key, type: 'normal', sides: spec.sides, centerPattern: spec.centerPattern, isSpecialStart: true };
     }
 
     _dealSpecialTiles(player, playerIndex, config) {

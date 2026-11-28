@@ -1,7 +1,8 @@
 // assets/js/core/game-state.js
-import { PlayerManager } from './player-state.js?v=4.42';
+import { PlayerManager } from './player-state.js?v=4.43';
 import { DEFAULT_BOARD_SIZE, DEFAULT_RACK_SIZE } from '../utils/game-utils.js?v=4.43';
 import { placeInitialTiles } from '../utils/initial-tiles-utils.js?v=4.43';
+import { createRng, nextFloat } from '../utils/rng.js?v=4.43';
 
 export class GameState {
     constructor(config) {
@@ -30,6 +31,11 @@ export class GameState {
         this._finalScores = null;
 
         this.eventHandlers = new Map();
+
+        // Seeded randomness: every tile draw, starter tile and id comes from
+        // this state, so the game can be reproduced from its seed.
+        this.rng = createRng(config.seed);
+        this.nextTileId = 1;
 
         this.specialStartConfig = config.specialStartTiles || null;
         this.playerManager = new PlayerManager(this);
@@ -78,6 +84,14 @@ export class GameState {
         } else {
             console.warn("No initial tiles were placed");
         }
+    }
+
+    // Random source and id generator handed to the tile set (seeded).
+    tileCtx() {
+        return {
+            random: () => nextFloat(this.rng),
+            newId: () => `t${this.nextTileId++}`,
+        };
     }
 
     on(eventName, handler) {
@@ -207,7 +221,7 @@ export class GameState {
         const isSpecialTile = !!this.selectedTile.isSpecialStart;
         if (!isSpecialTile) currentPlayer.tilesPlayed = (currentPlayer.tilesPlayed || 0) + 1;
         const limitReached = this.maxTilesPerPlayer > 0 && (currentPlayer.tilesPlayed || 0) >= this.maxTilesPerPlayer;
-        const newTile = isSpecialTile || limitReached ? null : this.tileSet.generateTile(playerIndex, this.playerManager.players.length);
+        const newTile = isSpecialTile || limitReached ? null : this.tileSet.generateTile(playerIndex, this.playerManager.players.length, this.tileCtx());
         this.playerManager.replaceTile(currentPlayer.id, this.selectedTile.id, newTile);
 
         this.selectedTile = null;
@@ -308,7 +322,9 @@ export class GameState {
             players: this.playerManager.players,
             currentPlayerIndex: this.playerManager.currentPlayerIndex,
             firstMove: this.firstMove,
-            consecutiveSkips: this.consecutiveSkips
+            consecutiveSkips: this.consecutiveSkips,
+            rng: { ...this.rng },
+            nextTileId: this.nextTileId
         };
     }
 
@@ -325,6 +341,8 @@ export class GameState {
         gameState.playerManager.currentPlayerIndex = json.currentPlayerIndex;
         gameState.firstMove = json.firstMove;
         gameState.consecutiveSkips = json.consecutiveSkips || 0;
+        if (json.rng) gameState.rng = { ...json.rng };
+        if (json.nextTileId) gameState.nextTileId = json.nextTileId;
 
         return gameState;
     }

@@ -3,7 +3,7 @@ const VERSION = '4.42';
 
 import { GameRegistry } from './core/game-registry.js';
 import { GameState } from './core/game-state.js?v=4.43';
-import { Player } from './core/player-state.js?v=4.42';
+import { Player } from './core/player-state.js?v=4.43';
 import { StreetsTileSet } from './tile-sets/streets-tileset.js?v=4.43';
 import { ShapesTileSet } from './tile-sets/shapes-tileset.js?v=4.43';
 import { BasicRuleset } from './rules/basic-rules.js?v=4.43';
@@ -301,6 +301,7 @@ class Game {
       enableTimer: cfg.enableTimer,
       timeLimit: cfg.timeLimit,
       specialStartTiles: cfg.specialStartTiles || null,
+      seed: cfg.seed, // undefined = fresh random seed
       ...(initialTilesArg ? { initialTiles: initialTilesArg } : {}) // only when needed
     });
 
@@ -602,6 +603,8 @@ class Game {
     gs.boardState = s.boardState;
     gs.firstMove = s.firstMove;
     gs.consecutiveSkips = s.consecutiveSkips || 0;
+    if (s.rng) gs.rng = { ...s.rng };
+    if (s.nextTileId) gs.nextTileId = s.nextTileId;
     gs.playerManager.players = (s.players || []).map(p => Player.fromJSON(p));
     gs.playerManager.currentPlayerIndex = s.currentPlayerIndex || 0;
     gs._ended = !!snapshot.ended;

@@ -1,6 +1,6 @@
 // assets/js/tile-sets/streets-tileset.js
 import { TileSet } from '../core/base-classes.js';
-import { DEFAULT_PLAYER_COLORS } from '../core/player-state.js';
+import { DEFAULT_PLAYER_COLORS } from '../core/player-state.js?v=4.43';
 import { renderPattern } from '../utils/canvas-utils.js';
 import { rotateSides } from '../utils/game-utils.js?v=4.43';
 
@@ -75,10 +75,10 @@ class StreetsTileSet extends TileSet {
     ];
   }
 
-  _weightedSelect(weights) {
+  _weightedSelect(weights, random = Math.random) {
     const total = weights.reduce((s, w) => s + w.weight, 0);
     if (total === 0) return weights[0];
-    let r = Math.random() * total;
+    let r = random() * total;
     for (const item of weights) {
       r -= item.weight;
       if (r <= 0) return item;
@@ -113,7 +113,10 @@ class StreetsTileSet extends TileSet {
     this._tileCountsPerPlayer = counts ? JSON.parse(JSON.stringify(counts)) : {};
   }
 
-  generateTile(playerIndex = null, playerCount = 1) {
+  // ctx.random / ctx.newId come from the game's seeded state; without them
+  // (e.g. AI look-ahead) Math.random is used.
+  generateTile(playerIndex = null, playerCount = 1, ctx = {}) {
+    const random = ctx.random || Math.random;
     const pi = playerIndex ?? 0;
     if (!this._tileCountsPerPlayer[pi]) this._tileCountsPerPlayer[pi] = {};
     const counts = this._tileCountsPerPlayer[pi];
@@ -155,7 +158,7 @@ class StreetsTileSet extends TileSet {
 
     let shape;
     if (valid.length) {
-      shape = this._weightedSelect(valid);
+      shape = this._weightedSelect(valid, random);
     } else {
       // Everything is disabled or has hit its cap — fall back to a neutral
       // blank tile rather than random ones, so limits are never exceeded.
@@ -166,7 +169,7 @@ class StreetsTileSet extends TileSet {
     }
 
     const tile = {
-      id: Math.random().toString(32).substr(2, 9),
+      id: ctx.newId ? ctx.newId() : Math.random().toString(32).substr(2, 9),
       sides: [...shape.sides],
       type: shape.type || 'normal',
     };
@@ -175,7 +178,7 @@ class StreetsTileSet extends TileSet {
     const allSame = tile.sides.every(s => s === tile.sides[0]);
     const twoFold  = tile.sides[0] === tile.sides[2] && tile.sides[1] === tile.sides[3] && tile.sides[0] !== tile.sides[1];
     const maxRot   = allSame ? 1 : twoFold ? 2 : 4;
-    const rot      = Math.floor(Math.random() * maxRot);
+    const rot      = Math.floor(random() * maxRot);
     tile.sides = rotateSides(tile.sides, rot); // baked into base sides (rotation stays 0)
 
     // Track per-player count for all tile types
@@ -184,14 +187,14 @@ class StreetsTileSet extends TileSet {
     }
 
     // Centre pattern (normal, non-special tiles only)
-    if (this.options.enableCenterPatterns && Math.random() < freq && tile.type === 'normal') {
+    if (this.options.enableCenterPatterns && random() < freq && tile.type === 'normal') {
       const maxC = maxCounts.centerCircles || 0;
       const maxS = maxCounts.centerSquares || 0;
       const canCircle = !(maxC > 0 && (counts.centerCircles || 0) >= maxC);
       const canSquare = !(maxS > 0 && (counts.centerSquares || 0) >= maxS);
       if (canCircle || canSquare) {
         const pattern = (canCircle && canSquare)
-          ? (Math.random() < circlesRatio ? 'circles' : 'squares')
+          ? (random() < circlesRatio ? 'circles' : 'squares')
           : (canCircle ? 'circles' : 'squares');
         tile.centerPattern = pattern;
         const key = pattern === 'circles' ? 'centerCircles' : 'centerSquares';
@@ -204,7 +207,7 @@ class StreetsTileSet extends TileSet {
     const maxSC   = maxCounts.speedCamera || 0;
     const usedSC  = counts.speedCamera   || 0;
     const canSC   = !(maxSC > 0 && usedSC >= maxSC);
-    if (canSC && penaltyFreq > 0 && Math.random() < penaltyFreq && tile.type === 'normal' && !tile.centerPattern) {
+    if (canSC && penaltyFreq > 0 && random() < penaltyFreq && tile.type === 'normal' && !tile.centerPattern) {
       tile.centerPattern = 'speedCamera';
       counts.speedCamera = usedSC + 1;
     }

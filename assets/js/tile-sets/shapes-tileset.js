@@ -17,7 +17,9 @@ export class ShapesTileSet extends TileSet {
         this.patterns = designPatterns;
     }
 
-    generateTile() {
+    // ctx.random / ctx.newId come from the game's seeded state.
+    generateTile(playerIndex = null, playerCount = 1, ctx = {}) {
+        const random = ctx.random || Math.random;
         let availableColors = Object.keys(this.colors)
             .filter(color => color !== 'Blank')
             .slice(0, this.options.shapeCount);
@@ -29,12 +31,12 @@ export class ShapesTileSet extends TileSet {
 
         // Generate sides with ~20% chance of blank when enabled
         return {
-            id: Math.random().toString(36).substr(2, 9),
+            id: ctx.newId ? ctx.newId() : Math.random().toString(36).substr(2, 9),
             sides: Array(4).fill(null).map(() => {
-                if (this.options.enableBlankSides && Math.random() < 0.2) {
+                if (this.options.enableBlankSides && random() < 0.2) {
                     return 'Blank';
                 }
-                return availableColors[Math.floor(Math.random() * (availableColors.length - (this.options.enableBlankSides ? 1 : 0)))];
+                return availableColors[Math.floor(random() * (availableColors.length - (this.options.enableBlankSides ? 1 : 0)))];
             })
         };
     }
