@@ -12,3 +12,6 @@ venv/
 # OS
 .DS_Store
 Thumbs.db
+
+# Runtime data written by sync.php (room files hold player tokens)
+rooms/

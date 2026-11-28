@@ -556,7 +556,7 @@ class Game {
   // online broadcast hook. The snapshot is pushed by the OnlineManager.
   buildHostedGame(config) {
     this._buildGame({ ...config, tournament: null });
-    this.gameState.onLocalCommit = () => this.online.pushLocalMove();
+    this.gameState.onLocalCommit = (move) => this.online.pushLocalMove(move);
   }
 
   // Joiner path: build scaffolding WITHOUT dealing (no players/initialTiles),
@@ -587,7 +587,7 @@ class Game {
     this._updateZoneOverlay();
     this.rackManager.initialize(this.gameState);
     this.playerUIManager.initialize(this.gameState);
-    this.gameState.onLocalCommit = () => this.online.pushLocalMove();
+    this.gameState.onLocalCommit = (move) => this.online.pushLocalMove(move);
 
     this.tournament = null;
     this._updateRoundIndicator();

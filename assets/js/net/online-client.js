@@ -1,6 +1,10 @@
 // assets/js/net/online-client.js
 // Thin wrapper around sync.php. Every method returns the parsed JSON response
 // ({ ok: true, ... } or { ok: false, error: '...' }). Network errors throw.
+// Snapshots travel as a JSON string (stateJson); responses get it decoded
+// into `state` here so callers see one shape.
+
+export const PROTOCOL = 2;
 
 export class OnlineClient {
   constructor(baseUrl = './sync.php') {
@@ -11,15 +15,23 @@ export class OnlineClient {
     const res = await fetch(`${this.baseUrl}?action=${action}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action, ...body }),
+      body: JSON.stringify({ action, protocol: PROTOCOL, ...body }),
     });
-    return res.json();
+    return this._decode(await res.json());
   }
 
   async _get(action, params) {
     const qs = new URLSearchParams({ action, ...params }).toString();
     const res = await fetch(`${this.baseUrl}?${qs}`);
-    return res.json();
+    return this._decode(await res.json());
+  }
+
+  _decode(res) {
+    if (res && typeof res.stateJson === 'string') {
+      try { res.state = JSON.parse(res.stateJson); } catch { res.state = null; }
+      delete res.stateJson;
+    }
+    return res;
   }
 
   health()                    { return this._get('health', {}); }

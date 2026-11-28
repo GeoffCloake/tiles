@@ -4,8 +4,14 @@
 // Written for PHP 7.4+ (works on shared hosting).
 //
 // The server is a "dumb mailbox": the phone whose turn it is computes the move
-// locally (reusing all the game's JS logic) and pushes the full game snapshot
-// here; everyone else polls and adopts it. See assets/js/net/ for the client.
+// locally (reusing all the game's JS logic) and pushes the move plus the
+// resulting game snapshot here; everyone else polls, replays the move and
+// checks it against the snapshot (adopting the snapshot if they differ).
+// See assets/js/net/ for the client.
+//
+// Protocol 2: the snapshot travels as a JSON string (`stateJson`) so PHP never
+// re-encodes it (json_decode(..., true) would turn {} into []), and each move
+// is kept in a short `moves` list keyed by seq.
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -13,6 +19,8 @@ header('Cache-Control: no-store');
 define('ROOM_TTL', 43200);   // delete rooms idle for > 12h
 define('MAX_STATE', 500000); // reject state snapshots larger than ~500KB
 define('MAX_PLAYERS', 4);
+define('PROTOCOL', 2);       // clients send their protocol; mismatches must refresh
+define('MAX_MOVES', 50);     // recent moves kept for replay by polling clients
 
 $ROOMS = __DIR__ . '/rooms';
 
@@ -100,6 +108,26 @@ function public_roster($room) {
     return $out;
 }
 
+function room_protocol($room) { return isset($room['protocol']) ? (int)$room['protocol'] : 1; }
+function body_protocol($body) { return isset($body['protocol']) ? (int)$body['protocol'] : 1; }
+
+// Decoded copy of the stored snapshot (for turn checks only).
+function room_state($room) {
+    if (isset($room['stateJson']) && is_string($room['stateJson'])) {
+        $s = json_decode($room['stateJson'], true);
+        return is_array($s) ? $s : null;
+    }
+    return isset($room['state']) ? $room['state'] : null;
+}
+
+// Snapshot fields for a response: the raw JSON string for protocol 2 rooms.
+function snapshot_fields($room) {
+    $out = array('tileCounts' => $room['tileCounts'], 'ended' => $room['ended'], 'finalScores' => $room['finalScores']);
+    if (isset($room['stateJson'])) $out['stateJson'] = $room['stateJson'];
+    else $out['state'] = $room['state'];
+    return $out;
+}
+
 function find_slot($room, $token) {
     if ($token === '') return -1;
     foreach ($room['roster'] as $r) {
@@ -136,6 +164,7 @@ case 'create': {
         'hostToken'  => $token,
         'config'     => isset($body['config']) ? $body['config'] : null,
         'roster'     => array(array('slot' => 0, 'name' => $name, 'token' => $token, 'lastSeen' => $now)),
+        'protocol'   => body_protocol($body),
         'state'      => null,
         'tileCounts' => null,
         'ended'      => false,
@@ -149,8 +178,10 @@ case 'join': {
     $code = sanitize_code(isset($body['code']) ? $body['code'] : '');
     if (!$code) fail('bad_code');
     $name = trim((string)(isset($body['name']) ? $body['name'] : ''));
-    $resp = with_room($ROOMS, $code, function ($room) use ($name) {
+    $proto = body_protocol($body);
+    $resp = with_room($ROOMS, $code, function ($room) use ($name, $proto) {
         if (!$room) return array(null, array('ok' => false, 'error' => 'not_found'));
+        if (room_protocol($room) !== $proto) return array(null, array('ok' => false, 'error' => 'version_mismatch'));
         if ($room['status'] !== 'lobby') return array(null, array('ok' => false, 'error' => 'started'));
         if (count($room['roster']) >= MAX_PLAYERS) return array(null, array('ok' => false, 'error' => 'full'));
         $slot  = count($room['roster']);
@@ -173,20 +204,20 @@ case 'resume': {
     $code  = sanitize_code(isset($body['code']) ? $body['code'] : '');
     $token = (string)(isset($body['token']) ? $body['token'] : '');
     if (!$code) fail('bad_code');
-    $resp = with_room($ROOMS, $code, function ($room) use ($token) {
+    $proto = body_protocol($body);
+    $resp = with_room($ROOMS, $code, function ($room) use ($token, $proto) {
         if (!$room) return array(null, array('ok' => false, 'error' => 'not_found'));
         $slot = find_slot($room, $token);
         if ($slot < 0) return array(null, array('ok' => false, 'error' => 'no_seat'));
+        if (room_protocol($room) !== $proto) return array(null, array('ok' => false, 'error' => 'version_mismatch'));
         foreach ($room['roster'] as &$r) { if ((int)$r['slot'] === $slot) $r['lastSeen'] = time(); }
         unset($r);
-        return array($room, array(
+        return array($room, array_merge(array(
             'ok' => true, 'code' => $room['code'], 'slot' => $slot,
             'isHost' => hash_equals((string)$room['hostToken'], $token),
             'status' => $room['status'], 'config' => $room['config'], 'seq' => $room['seq'],
-            'state' => $room['state'], 'tileCounts' => $room['tileCounts'],
-            'ended' => $room['ended'], 'finalScores' => $room['finalScores'],
             'roster' => public_roster($room),
-        ));
+        ), snapshot_fields($room)));
     });
     if ($resp === null) fail('not_found');
     out($resp);
@@ -209,11 +240,13 @@ case 'poll': {
         $payload = array('ok' => true, 'seq' => $room['seq'], 'status' => $room['status'],
                          'roster' => public_roster($room));
         if ($room['seq'] > $since) {
-            $payload['state']       = $room['state'];
-            $payload['tileCounts']  = $room['tileCounts'];
-            $payload['ended']       = $room['ended'];
-            $payload['finalScores'] = $room['finalScores'];
-            $payload['config']      = $room['config'];
+            $payload = array_merge($payload, snapshot_fields($room));
+            $payload['config'] = $room['config'];
+            // Moves since `since`, so the client can replay rather than adopt.
+            $moves = isset($room['moves']) ? $room['moves'] : array();
+            $payload['moves'] = array_values(array_filter($moves, function ($m) use ($since) {
+                return (int)$m['seq'] > $since;
+            }));
         } else {
             $payload['nochange'] = true;
         }
@@ -228,14 +261,18 @@ case 'start': {
     $token = (string)(isset($body['token']) ? $body['token'] : '');
     if (!$code) fail('bad_code');
     $state  = isset($body['state']) ? $body['state'] : null;
+    $stateJson = (isset($body['stateJson']) && is_string($body['stateJson'])) ? $body['stateJson'] : null;
     $counts = isset($body['tileCounts']) ? $body['tileCounts'] : null;
     $config = isset($body['config']) ? $body['config'] : null;
     if ($state !== null && strlen(json_encode($state)) > MAX_STATE) fail('too_big');
-    $resp = with_room($ROOMS, $code, function ($room) use ($token, $state, $counts, $config) {
+    if ($stateJson !== null && strlen($stateJson) > MAX_STATE) fail('too_big');
+    $resp = with_room($ROOMS, $code, function ($room) use ($token, $state, $stateJson, $counts, $config) {
         if (!$room) return array(null, array('ok' => false, 'error' => 'not_found'));
         if (!hash_equals((string)$room['hostToken'], $token)) return array(null, array('ok' => false, 'error' => 'not_host'));
         $room['status']      = 'playing';
-        $room['state']       = $state;
+        if ($stateJson !== null) { $room['stateJson'] = $stateJson; unset($room['state']); }
+        else { $room['state'] = $state; unset($room['stateJson']); }
+        $room['moves']       = array();
         $room['tileCounts']  = $counts;
         // A new game (incl. Play Again) starts un-ended; without this, guests
         // polling after a rematch saw the previous game's ended/finalScores.
@@ -256,26 +293,40 @@ case 'move': {
     if (!$code) fail('bad_code');
     $fromSlot = isset($body['fromSlot']) ? (int)$body['fromSlot'] : -1;
     $state    = isset($body['state']) ? $body['state'] : null;
+    $stateJson = (isset($body['stateJson']) && is_string($body['stateJson'])) ? $body['stateJson'] : null;
+    $move     = (isset($body['move']) && is_array($body['move'])) ? $body['move'] : null;
+    $baseSeq  = isset($body['baseSeq']) ? (int)$body['baseSeq'] : null;
     $counts   = isset($body['tileCounts']) ? $body['tileCounts'] : null;
     $ended    = !empty($body['ended']);
     $finals   = isset($body['finalScores']) ? $body['finalScores'] : null;
     if ($state !== null && strlen(json_encode($state)) > MAX_STATE) fail('too_big');
-    $resp = with_room($ROOMS, $code, function ($room) use ($token, $fromSlot, $state, $counts, $ended, $finals) {
+    if ($stateJson !== null && strlen($stateJson) > MAX_STATE) fail('too_big');
+    $resp = with_room($ROOMS, $code, function ($room) use ($token, $fromSlot, $state, $stateJson, $move, $baseSeq, $counts, $ended, $finals) {
         if (!$room) return array(null, array('ok' => false, 'error' => 'not_found'));
         $slot = find_slot($room, $token);
         if ($slot < 0) return array(null, array('ok' => false, 'error' => 'no_seat'));
         if ($room['status'] !== 'playing') return array(null, array('ok' => false, 'error' => 'not_playing', 'seq' => $room['seq']));
         // Turn enforcement / optimistic concurrency: the mover must be the
         // player whose turn it currently is in the stored snapshot.
-        $prev = $room['state'];
+        $prev = room_state($room);
         $prevTurn = (is_array($prev) && isset($prev['currentPlayerIndex'])) ? (int)$prev['currentPlayerIndex'] : $fromSlot;
         if ($fromSlot !== $slot || $fromSlot !== $prevTurn) {
             return array(null, array('ok' => false, 'error' => 'not_your_turn', 'seq' => $room['seq']));
         }
-        $room['state']      = $state;
+        // The move must be based on the latest stored state.
+        if ($baseSeq !== null && $baseSeq !== (int)$room['seq']) {
+            return array(null, array('ok' => false, 'error' => 'stale', 'seq' => $room['seq']));
+        }
+        if ($stateJson !== null) { $room['stateJson'] = $stateJson; unset($room['state']); }
+        else { $room['state'] = $state; unset($room['stateJson']); }
         $room['tileCounts'] = $counts;
         if ($ended) { $room['ended'] = true; $room['finalScores'] = $finals; $room['status'] = 'finished'; }
         $room['seq']++;
+        if ($move !== null) {
+            $moves = isset($room['moves']) ? $room['moves'] : array();
+            $moves[] = array('seq' => $room['seq'], 'move' => $move);
+            $room['moves'] = array_slice($moves, -MAX_MOVES);
+        }
         $room['updatedAt'] = time();
         return array($room, array('ok' => true, 'seq' => $room['seq']));
     });
@@ -292,6 +343,8 @@ case 'reset': {
         if (!hash_equals((string)$room['hostToken'], $token)) return array(null, array('ok' => false, 'error' => 'not_host'));
         $room['status']      = 'lobby';
         $room['state']       = null;
+        unset($room['stateJson']);
+        $room['moves']       = array();
         $room['tileCounts']  = null;
         $room['ended']       = false;
         $room['finalScores'] = null;

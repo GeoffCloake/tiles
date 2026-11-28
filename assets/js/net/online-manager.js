@@ -1,16 +1,23 @@
 // assets/js/net/online-manager.js
 // Orchestrates online play on top of the existing single-device game.
 //
-// Model: "current-player authority". The phone whose turn it is runs the real
-// GameState locally (placing the tile, scoring, dealing its replacement), then
-// pushes the full snapshot to sync.php. Every other phone polls and adopts the
-// snapshot via the game's rehydration helpers — no game logic is re-run, so
-// there's no RNG divergence. Per-player tile limits stay correct because the
-// tile-generation counts travel with each snapshot.
+// Model: "current-player authority". The phone whose turn it is applies the
+// move locally (applyMove: placing the tile, scoring, dealing its replacement
+// from the game's seeded RNG), then pushes the move plus the resulting state
+// to sync.php. Every other phone polls, replays the move with applyMove and
+// checks the result against the pushed state; on any gap or mismatch it
+// adopts the pushed state instead. Join and reload always adopt the state.
 
-import { OnlineClient } from './online-client.js?v=3.1'; // v3.1 added reset()
+import { OnlineClient } from './online-client.js?v=4.43';
+import { normalizeState } from '../core/game-state.js?v=4.43';
 
 const SESSION_KEY = 'tiles_online_session_v1';
+
+// JSON with object keys sorted, so two equal states compare equal as strings.
+const stableStringify = (v) => JSON.stringify(v, (k, val) =>
+  (val && typeof val === 'object' && !Array.isArray(val))
+    ? Object.fromEntries(Object.keys(val).sort().map(key => [key, val[key]]))
+    : val);
 const POLL_MS = 1500;
 
 const ERROR_MESSAGES = {
@@ -22,6 +29,7 @@ const ERROR_MESSAGES = {
   not_host: 'Only the host can start the game.',
   not_your_turn: "It's not your turn.",
   too_big: 'Game state too large to sync.',
+  version_mismatch: 'That room is from a different version of the game. Refresh the page, then create a new room.',
 };
 
 export class OnlineManager {
@@ -42,8 +50,9 @@ export class OnlineManager {
     this._built = false;       // local game scaffolding constructed?
     this._endShown = false;
     this._pushing = false;
-    this._pushPending = false;
+    this._forceAdopt = false;  // next snapshot must be adopted, not replayed
     this._gameId = null;       // id of the game currently built on this device
+    this._outbox = [];         // local moves waiting to be pushed, in order
   }
 
   get active() { return this.status !== 'idle'; }
@@ -217,7 +226,7 @@ export class OnlineManager {
     let res;
     try {
       res = await this.client.start(this.code, this.token, {
-        state: gs.toJSON(),
+        stateJson: JSON.stringify(gs.toJSON()),
         config,
       });
     } catch {
@@ -252,7 +261,7 @@ export class OnlineManager {
     let res;
     try {
       res = await this.client.start(this.code, this.token, {
-        state: gs.toJSON(),
+        stateJson: JSON.stringify(gs.toJSON()),
         config,
       });
     } catch {
@@ -385,11 +394,45 @@ export class OnlineManager {
     if (res.roster) { this.roster = res.roster; this._renderRoster(res.roster); }
 
     if (res.seq && res.seq > this.lastSeq) {
+      const fromSeq = this.lastSeq;
       this.lastSeq = res.seq;
       if ((res.status === 'playing' || res.status === 'finished') && res.state) {
-        this.adopt(res);
+        const replayed = !isRestart && !this._forceAdopt && this._built && this._replayMoves(res, fromSeq);
+        if (!replayed) this.adopt(res);
+        this._forceAdopt = false;
       }
     }
+  }
+
+  // ---- Replaying remote moves ----------------------------------------------
+
+  // Apply the moves made since `fromSeq` with applyMove, then check the result
+  // matches the state the mover pushed. Returns false (caller adopts the
+  // pushed state) on a gap in the moves, a rejected move or any mismatch.
+  _replayMoves(res, fromSeq) {
+    const moves = (res.moves || []).filter(m => m.seq > fromSeq).sort((a, b) => a.seq - b.seq);
+    if (!moves.length || moves[0].seq !== fromSeq + 1 || moves[moves.length - 1].seq !== res.seq) return false;
+    if (moves.some((m, i) => i > 0 && m.seq !== moves[i - 1].seq + 1)) return false;
+
+    const gs = this.game.gameState;
+    if (!gs || gs.state.gameId !== res.state.gameId) return false;
+    for (const { move } of moves) {
+      const r = gs.dispatch(move, { local: false });
+      if (!r.ok) {
+        console.warn('[online] remote move rejected locally; adopting snapshot:', r.error, move);
+        return false;
+      }
+    }
+    if (stableStringify(normalizeState(gs.state)) !== stableStringify(normalizeState(res.state))) {
+      console.warn('[online] state differs after replaying moves; adopting snapshot');
+      return false;
+    }
+
+    this.config = res.config || this.config;
+    // The replayed gameEnd event already showed the Game Over screen.
+    if (gs.state.ended) this._endShown = true;
+    this.game._refreshOnlineView();
+    return true;
   }
 
   // ---- Adopting a snapshot -------------------------------------------------
@@ -425,33 +468,38 @@ export class OnlineManager {
 
   // ---- Pushing a local move ------------------------------------------------
 
-  async pushLocalMove() {
+  // Called after each move made on this device. Moves are sent one at a time,
+  // in order, each with the state it produced.
+  async pushLocalMove(move = null) {
     if (this.status !== 'playing') return;
-    if (this._pushing) { this._pushPending = true; return; }
+    const gs = this.game.gameState;
+    this._outbox.push({
+      move,
+      stateJson: JSON.stringify(gs.toJSON()),
+      ended: !!gs._ended,
+      finalScores: gs._finalScores || null,
+    });
+    if (this._pushing) return;
     this._pushing = true;
     try {
-      do {
-        this._pushPending = false;
-        const gs = this.game.gameState;
-        const payload = {
-          fromSlot: this.mySlot,
-          state: gs.toJSON(),
-            ended: !!gs._ended,
-          finalScores: gs._finalScores || null,
-        };
+      while (this._outbox.length) {
+        const item = this._outbox.shift();
+        const payload = { fromSlot: this.mySlot, baseSeq: this.lastSeq, ...item };
         let res;
         try { res = await this.client.move(this.code, this.token, payload); }
         catch { res = null; }
 
         if (res && res.ok) {
           this.lastSeq = res.seq;
-          if (gs._ended) this.status = 'finished';
-        } else if (res && res.seq) {
-          // Rejected (stale / not our turn): force a re-adopt of the
-          // authoritative state on the next poll to self-heal.
-          this.lastSeq = Math.max(0, res.seq - 1);
+          if (item.ended) this.status = 'finished';
+        } else {
+          // Rejected (stale / not our turn) or lost: drop what is queued and
+          // re-adopt the authoritative state on the next poll to self-heal.
+          this._outbox = [];
+          this._forceAdopt = true;
+          if (res && res.seq) this.lastSeq = Math.max(0, res.seq - 1);
         }
-      } while (this._pushPending);
+      }
     } finally {
       this._pushing = false;
     }
