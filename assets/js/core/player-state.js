@@ -88,20 +88,6 @@ export class PlayerManager {
         return this.players[this.currentPlayerIndex];
     }
 
-    nextTurn() {
-        this.currentPlayerIndex = (this.currentPlayerIndex + 1) % this.players.length;
-        return this.getCurrentPlayer();
-    }
-
-
-    replaceTile(playerId, oldTileId, newTile) {
-        const player = this.players.find(p => p.id === playerId);
-        if (player) {
-            const index = player.tiles.findIndex(t => t.id === oldTileId);
-            if (index !== -1) player.tiles.splice(index, 1);
-            if (newTile) player.tiles.push(newTile);
-        }
-    }
 
     _makeSpecialTile(type) {
         const specs = {
@@ -129,41 +115,8 @@ export class PlayerManager {
         return this.players.find(p => p.id === playerId);
     }
 
-    skipTurn() {
-        const gs = this.gameState;
-        if (gs._ended) return;
-
-        // Every player passed in a row: nobody is going to move, end the game.
-        gs.consecutiveSkips = (gs.consecutiveSkips || 0) + 1;
-        if (gs.consecutiveSkips >= this.players.length) {
-            gs.endGame();
-        } else {
-            // Clears selection, restarts the timer, emits turnChange and
-            // checks game-over, exactly as after a placement.
-            gs.nextTurn();
-        }
-
-        // Online: a skip advances the turn — broadcast the new state.
-        this.gameState.onLocalCommit?.();
-    }
-
-    updatePlayerScore(playerId, points, bonusPoints = 0, breakdown = null) {
-        const player = this.getPlayerById(playerId);
-        if (player) {
-            player.score += points;
-            if (bonusPoints) player.bonusScore += bonusPoints;
-
-            // Tally what each score was made up of
-            if (Array.isArray(breakdown)) {
-                breakdown.forEach(({ key, label, points: p }) => {
-                    if (!p || !key) return;
-                    const entry = player.tally[key] || { label, points: 0 };
-                    entry.points += p;
-                    player.tally[key] = entry;
-                });
-            }
-
-            this.gameState.emit('scoreUpdate', player);
-        }
+    // Pass the turn: a 'skip' move (see moves.js). Kept here for callers.
+    skipTurn(reason = 'skip') {
+        return this.gameState.skipTurn(reason);
     }
 }

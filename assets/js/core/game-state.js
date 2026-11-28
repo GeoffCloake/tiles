@@ -3,6 +3,7 @@ import { PlayerManager, normalizePlayer } from './player-state.js?v=4.43';
 import { DEFAULT_BOARD_SIZE, DEFAULT_RACK_SIZE } from '../utils/game-utils.js?v=4.43';
 import { placeInitialTiles } from '../utils/initial-tiles-utils.js?v=4.43';
 import { createRng, nextFloat, randomSeed } from '../utils/rng.js?v=4.43';
+import { applyMove, isGameOver } from './moves.js?v=4.43';
 
 export const STATE_VERSION = 2;
 
@@ -32,6 +33,7 @@ export function createEmptyState({ boardSize, rackSize, maxTilesPerPlayer = 0, s
         bestPaths: {},         // playerId -> { length, score, borderReached } (instant path scoring)
         rng: createRng(seed),
         nextTileId: 1,
+        log: [],               // accepted moves, in order (see moves.js)
     };
 }
 
@@ -51,6 +53,7 @@ export function normalizeState(raw) {
     out.tileCounts = Object.fromEntries(Object.entries(asMap(s.tileCounts)).map(([k, v]) => [k, asMap(v)]));
     out.bestPaths = asMap(s.bestPaths);
     out.rng = s.rng || base.rng;
+    out.log = Array.isArray(s.log) ? s.log : [];
     out.ended = !!s.ended;
     out.finalScores = s.finalScores || null;
     return out;
@@ -213,6 +216,43 @@ export class GameState {
         return this.ruleset.getValidMoves(this, tileToCheck);
     }
 
+    // The rule objects applyMove works with.
+    get rules() {
+        return { tileSet: this.tileSet, ruleset: this.ruleset, scoringSystem: this.scoringSystem };
+    }
+
+    // Apply a move ({type: 'place'|'skip', ...}, see moves.js) to the game:
+    // swap in the resulting state, then emit the events it produced.
+    // `local` marks a move made on this device (online: broadcast it).
+    dispatch(move, { local = true } = {}) {
+        const res = applyMove(this.state, move, this.rules);
+        if (!res.ok) return res;
+
+        this.state = res.state;
+        this.selectedTile = null;
+        this.currentRotation = 0;
+
+        const playerById = (id) => this.state.players.find(p => p.id === id);
+        for (const e of res.events) {
+            switch (e.type) {
+                case 'scoreUpdate': this.emit('scoreUpdate', playerById(e.playerId)); break;
+                case 'pathUpdate':  this.emit('pathUpdate', { playerId: e.playerId, path: e.path }); break;
+                case 'turnChange':  this.emit('turnChange', this.getCurrentPlayer()); break;
+                case 'gameEnd':     this.emit('gameEnd', e.finalScores); break;
+                case 'tilePlaced': {
+                    const { position, tile, score, bonus, breakdown, claimed } = e;
+                    this.emit('tilePlaced', { position, tile, score, bonus, breakdown, claimed });
+                    break;
+                }
+            }
+        }
+
+        // Online: broadcast the resulting state (no-op in hotseat play).
+        if (local) this.onLocalCommit?.(move);
+        return res;
+    }
+
+    // Place the selected tile at its current rotation.
     placeTile(position) {
         const { x, y } = position;
 
@@ -224,159 +264,32 @@ export class GameState {
             return { success: false, reason: 'No tile selected' };
         }
 
-        if (this.boardState[y][x]) {
+        if (this.boardState[y]?.[x]) {
             return { success: false, reason: 'Position already occupied' };
         }
 
-        const rotatedTile = { ...this.selectedTile, rotation: this.currentRotation };
+        const res = this.dispatch({
+            type: 'place',
+            player: this.state.currentPlayerIndex,
+            tileId: this.selectedTile.id,
+            rotation: this.currentRotation,
+            x, y,
+        });
+        return res.ok ? { success: true, score: res.score } : { success: false, reason: res.error };
+    }
 
-        if (!this.ruleset.isValidPlacement(this, position, rotatedTile)) {
-            return { success: false, reason: 'Invalid placement' };
-        }
-
-        const currentPlayer = this.getCurrentPlayer();
-        const result = this.scoringSystem.calculateScore(this, position, rotatedTile);
-        // Handle object or number return
-        const score = typeof result === 'object' ? result.total : result;
-        const bonus = typeof result === 'object' ? result.bonus : 0;
-        const breakdown = typeof result === 'object' ? result.breakdown : null;
-        // Path progress is returned by scoring, never written by it.
-        if (result?.bestPath) this.state.bestPaths[result.bestPath.playerId] = result.bestPath.entry;
-        if (result && 'path' in result) this.emit('pathUpdate', { playerId: currentPlayer.id, path: result.path });
-
-        this.boardState[y][x] = rotatedTile;
-
-        // Placed circles tiles become claimable bonus tiles on the board,
-        // matching the look/behaviour of the pre-placed border bonus tiles.
-        // Scoring already awarded the circles placement bonus above.
-        if (rotatedTile.centerPattern === 'circles' && !rotatedTile.isBonusTile) {
-            rotatedTile.isBonusTile = true;
-            rotatedTile.claimed = false;
-        }
-
-        this.playerManager.updatePlayerScore(currentPlayer.id, score, bonus, breakdown);
-
-        // Claim any bonus tiles now connected to this player's street path
-        // (scoring returns updated tile copies; the state is written here).
-        const claimed = this.scoringSystem.claimBonusTiles?.(this, currentPlayer, position) ?? [];
-        for (const c of claimed) this.boardState[c.y][c.x] = c.tile;
-
-        // Award points for newly claimed tiles (adjacent road play, step 1)
-        let claimScore = 0;
-        const claimBonus = this.scoringSystem.options?.claimBonus ?? 0;
-        const newlyClaimed = claimed.filter(c => !c.connected);
-        if (claimBonus > 0 && newlyClaimed.length > 0) {
-            claimScore += claimBonus * newlyClaimed.length;
-            this.playerManager.updatePlayerScore(
-                currentPlayer.id, claimScore, claimScore,
-                [{ key: 'borderClaim', label: `Border Claim (×${newlyClaimed.length})`, points: claimScore }]
-            );
-        }
-        // Award points for newly connected tiles (BFS from centre, step 2)
-        const connectBonus = this.scoringSystem.options?.connectBonus ?? 0;
-        const newlyConnected = claimed.filter(c => !!c.connected);
-        if (connectBonus > 0 && newlyConnected.length > 0) {
-            const connScore = connectBonus * newlyConnected.length;
-            claimScore += connScore;
-            this.playerManager.updatePlayerScore(
-                currentPlayer.id, connScore, connScore,
-                [{ key: 'borderConnect', label: `Centre Connected (×${newlyConnected.length})`, points: connScore }]
-            );
-        }
-
-        const playerIndex = this.playerManager.players.indexOf(currentPlayer);
-        const isSpecialTile = !!this.selectedTile.isSpecialStart;
-        if (!isSpecialTile) currentPlayer.tilesPlayed = (currentPlayer.tilesPlayed || 0) + 1;
-        const limitReached = this.maxTilesPerPlayer > 0 && (currentPlayer.tilesPlayed || 0) >= this.maxTilesPerPlayer;
-        const newTile = isSpecialTile || limitReached ? null : this.tileSet.generateTile(playerIndex, this.playerManager.players.length, this.tileCtx());
-        this.playerManager.replaceTile(currentPlayer.id, this.selectedTile.id, newTile);
-
-        this.selectedTile = null;
-        this.currentRotation = 0;
-
-        if (this.firstMove) {
-            this.firstMove = false;
-        }
-
-        this.consecutiveSkips = 0;
-        this.state.turn++;
-        this.nextTurn();
-
-        this.emit('tilePlaced', { position, tile: rotatedTile, score: score + claimScore, bonus: bonus + claimScore, breakdown, claimed });
-        this.emit('scoreUpdate', currentPlayer);
-
-        // Online: broadcast the resulting snapshot (no-op in hotseat play).
-        this.onLocalCommit?.();
-
-        return { success: true, score };
+    // Pass the turn (Skip button, timer expiry, or an AI with no move).
+    skipTurn(reason = 'skip') {
+        if (this.state.ended) return { ok: false, error: 'Game over' };
+        return this.dispatch({ type: 'skip', player: this.state.currentPlayerIndex, reason });
     }
 
     getCurrentPlayer() {
         return this.playerManager.getCurrentPlayer();
     }
 
-    nextTurn() {
-        const nextPlayer = this.playerManager.nextTurn();
-        this.selectedTile = null;
-        this.currentRotation = 0;
-
-        this.emit('turnChange', nextPlayer);
-
-        if (this.isGameOver()) {
-            this.endGame();
-        }
-
-        return nextPlayer;
-    }
-
     isGameOver() {
-        const isBoardFull = this.boardState.every(row =>
-            row.every(cell => cell !== null)
-        );
-        if (isBoardFull) return true;
-
-        const hasValidMoves = this.playerManager.players.some(player =>
-            player.tiles.some(tile => {
-                for (let rotation = 0; rotation < 4; rotation++) {
-                    if (this.ruleset.getValidMoves(this, { ...tile, rotation }).length > 0) {
-                        return true;
-                    }
-                }
-                return false;
-            })
-        );
-        return !hasValidMoves;
-    }
-
-    endGame() {
-        const finalScores = this.playerManager.players.map(player => {
-            const result = this.scoringSystem.getFinalScore(this, player);
-            // Handle both simple number return (legacy/other systems) and structured object
-            if (typeof result === 'object') {
-                return {
-                    id: player.id,
-                    name: player.name,
-                    score: result.total,
-                    base: result.base,
-                    bonus: result.bonus,
-                    path: result.path
-                };
-            } else {
-                return {
-                    id: player.id,
-                    name: player.name,
-                    score: result
-                };
-            }
-        });
-
-        finalScores.sort((a, b) => b.score - a.score);
-
-        // Recorded on the state so online play can broadcast the result.
-        this.state.ended = true;
-        this.state.finalScores = finalScores;
-
-        this.emit('gameEnd', finalScores);
+        return isGameOver(this, this.rules);
     }
 
     // A deep copy of the plain state (safe to send or store).

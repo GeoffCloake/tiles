@@ -124,11 +124,9 @@ export class AIController {
 
     const move = this.chooseMove(gs, player);
     if (!move) {
-      // No legal placement. If nobody can move (or the board is full) the game
-      // is over — end it rather than passing forever (matters for all-AI games,
-      // since skipTurn alone never triggers game-over detection).
-      if (gs.isGameOver?.()) gs.endGame();
-      else gs.playerManager.skipTurn(); // pass to a player who can move
+      // No legal placement: pass. A skip checks for game over, and a full
+      // round of passes ends the game, so all-AI games cannot loop.
+      gs.playerManager.skipTurn();
       return;
     }
 

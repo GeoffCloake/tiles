@@ -49,7 +49,7 @@ export class TurnTimer {
         this.stop();
         // Expiry is a pass: same path as Skip (counts toward a full round of
         // passes, then the turn advances and this timer restarts).
-        gs.playerManager.skipTurn();
+        gs.playerManager.skipTurn('timeout');
       }
     }, 1000);
   }
