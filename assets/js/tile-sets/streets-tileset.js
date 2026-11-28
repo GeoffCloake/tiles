@@ -93,33 +93,26 @@ class StreetsTileSet extends TileSet {
 
   // Register a tile that was dealt outside of generateTile (e.g. special start
   // tiles), so max-count checks in generateTile stay accurate.
-  notifyTileDealt(playerIndex, tile) {
+  // `store` is the game's state.tileCounts (playerIndex -> counts).
+  notifyTileDealt(playerIndex, tile, store = this._tileCountsPerPlayer) {
     const pi = playerIndex ?? 0;
-    if (!this._tileCountsPerPlayer[pi]) this._tileCountsPerPlayer[pi] = {};
-    const counts = this._tileCountsPerPlayer[pi];
+    if (!store[pi]) store[pi] = {};
+    const counts = store[pi];
     if (tile.key) counts[tile.key] = (counts[tile.key] || 0) + 1;
     if (tile.centerPattern === 'squares') counts.centerSquares = (counts.centerSquares || 0) + 1;
     if (tile.centerPattern === 'circles') counts.centerCircles = (counts.centerCircles || 0) + 1;
     counts._total = (counts._total || 0) + 1;
   }
 
-  // Per-player tile-issue counts travel with each online snapshot so that
-  // max-per-game limits stay correct no matter which device deals a tile.
-  exportCounts() {
-    return JSON.parse(JSON.stringify(this._tileCountsPerPlayer || {}));
-  }
-
-  importCounts(counts) {
-    this._tileCountsPerPlayer = counts ? JSON.parse(JSON.stringify(counts)) : {};
-  }
-
-  // ctx.random / ctx.newId come from the game's seeded state; without them
-  // (e.g. AI look-ahead) Math.random is used.
+  // ctx comes from the game's plain state: a seeded `random`, `newId`, and
+  // `counts` (state.tileCounts, which enforces per-player caps). Without ctx
+  // (nothing in the game does this) Math.random and a local store are used.
   generateTile(playerIndex = null, playerCount = 1, ctx = {}) {
     const random = ctx.random || Math.random;
+    const store = ctx.counts || this._tileCountsPerPlayer;
     const pi = playerIndex ?? 0;
-    if (!this._tileCountsPerPlayer[pi]) this._tileCountsPerPlayer[pi] = {};
-    const counts = this._tileCountsPerPlayer[pi];
+    if (!store[pi]) store[pi] = {};
+    const counts = store[pi];
 
     // Per-player options with fallback to global options
     const pp = this.options.perPlayerOptions?.[pi] || {};

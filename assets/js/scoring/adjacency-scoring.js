@@ -34,13 +34,17 @@ export class AdjacencyScoring extends ScoringSystem {
     }
 
     // Default: no tile-set specific bonuses.
-    // Subclasses return an array of { key, label, points } entries.
-    bonusEntries(gameState, position, tile) {
+    // Subclasses return an array of { key, label, points } entries, and may
+    // put extra results (e.g. path progress) on `extras`.
+    bonusEntries(gameState, position, tile, extras = {}) {
         return [];
     }
 
+    // Pure: reads the state, never writes it. Returns
+    // { total, bonus, breakdown, ...extras }.
     calculateScore(gameState, position, tile) {
         const breakdown = [];
+        const extras = {};
 
         const matches = this.countMatches(gameState, position, tile);
         const connectionScore = this.options.scores[matches] || 0;
@@ -61,13 +65,13 @@ export class AdjacencyScoring extends ScoringSystem {
             }
         }
 
-        const bonusItems = this.bonusEntries(gameState, position, tile).filter(e => e.points);
+        const bonusItems = this.bonusEntries(gameState, position, tile, extras).filter(e => e.points);
         breakdown.push(...bonusItems);
 
         const bonus = bonusItems.reduce((sum, e) => sum + e.points, 0);
         const total = breakdown.reduce((sum, e) => sum + e.points, 0);
 
-        return { total, bonus, breakdown };
+        return { total, bonus, breakdown, ...extras };
     }
 
     forEachAdjacentTile(gameState, position, callback) {

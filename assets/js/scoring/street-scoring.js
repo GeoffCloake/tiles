@@ -29,13 +29,12 @@ export class StreetScoring extends AdjacencyScoring {
             }
         });
 
+        // Per-game path progress lives in the game state (state.bestPaths),
+        // never on this shared scoring object.
         this.pathScoring = new PathScoring(this.options.pathPoints);
-        this.bestPaths = new Map(); // playerId -> { length, score, borderReached } (instant mode)
     }
 
     onNewGame() {
-        this.bestPaths.clear();
-        this.pathScoring.reset();
         this.pathScoring.pointsPerTile = this.options.pathPoints || 3;
     }
 
@@ -44,7 +43,7 @@ export class StreetScoring extends AdjacencyScoring {
         return tileSide === 'street' && adjacentSide === 'street';
     }
 
-    bonusEntries(gameState, position, tile) {
+    bonusEntries(gameState, position, tile, extras = {}) {
         const entries = [];
 
         if (tile.centerPattern) {
@@ -67,7 +66,7 @@ export class StreetScoring extends AdjacencyScoring {
         // Instant mode: path improvements score as tiles are placed.
         // End-game mode scores the longest path once, in getFinalScore.
         if (!this.options.enableEndGameBonus) {
-            entries.push(...this.pathProgressEntries(gameState, position, tile));
+            entries.push(...this.pathProgressEntries(gameState, position, tile, extras));
         }
 
         if (tile.type === 'roadblock') {
@@ -91,16 +90,19 @@ export class StreetScoring extends AdjacencyScoring {
         return result;
     }
 
-    pathProgressEntries(gameState, position, tile) {
+    // Reads the player's previous best from gameState.bestPaths. The new best
+    // (if improved) is returned on extras.bestPath and the found path on
+    // extras.path; the caller records them.
+    pathProgressEntries(gameState, position, tile, extras = {}) {
         const player = gameState.getCurrentPlayer();
         if (!player) return [];
 
         // Search a copy of the board with the candidate tile on it; the live
         // board is never touched (the actual placement happens after scoring).
         // Object.create keeps every other gameState field/method via the prototype.
-        const view = Object.create(gameState);
-        view.boardState = gameState.boardState.map(row => row.slice());
-        view.boardState[position.y][position.x] = tile;
+        const board = gameState.boardState.map(row => row.slice());
+        board[position.y][position.x] = tile;
+        const view = Object.create(gameState, { boardState: { value: board } });
         const longestPath = this.pathScoring.findLongestPathForPlayer(view, player.id);
 
         // Check endpoint with the candidate tile in place (bonus tiles are pre-placed).
@@ -110,10 +112,11 @@ export class StreetScoring extends AdjacencyScoring {
             endIsBonusTile = !!view.boardState[endPos?.y]?.[endPos?.x]?.isBonusTile;
         }
 
+        extras.path = longestPath;
         if (!longestPath) return [];
 
         const entries = [];
-        const best = this.bestPaths.get(player.id) || { length: 0, score: 0, borderReached: false };
+        const best = gameState.bestPaths?.[player.id] || { length: 0, score: 0, borderReached: false };
 
         // One-off bonus the first time a centre-to-bonus connection is completed
         if (best.length === 0 && (this.options.completionBonus || 0) > 0) {
@@ -130,14 +133,16 @@ export class StreetScoring extends AdjacencyScoring {
                 entries.push({ key: 'townSquarePath', label: 'Town Square Connection', points: this.options.borderPathBonus });
             }
 
-            this.bestPaths.set(player.id, {
-                length: longestPath.length,
-                score: pathScore,
-                borderReached: endIsBonusTile || best.borderReached,
-            });
+            extras.bestPath = {
+                playerId: player.id,
+                entry: {
+                    length: longestPath.length,
+                    score: pathScore,
+                    borderReached: endIsBonusTile || best.borderReached,
+                },
+            };
         }
 
-        gameState.emit('pathUpdate', { playerId: player.id, path: longestPath });
         return entries;
     }
 

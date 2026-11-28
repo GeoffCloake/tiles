@@ -13,11 +13,6 @@ class PathScoring {
     // Caps DFS node expansions per search so dense boards stay responsive;
     // when the cap is hit, the best path found so far is returned.
     this.searchBudget = searchBudget;
-    this.playerPaths = new Map(); // playerId -> last best path found
-  }
-
-  reset() {
-    this.playerPaths.clear();
   }
 
   findLongestPathForPlayer(gameState, playerId) {
@@ -26,7 +21,6 @@ class PathScoring {
     const bonusCircles = this.findSpecialTilesForPlayer(gameState, 'circles', playerColor);
 
     if (!centerSquares.length || !bonusCircles.length) {
-      this.playerPaths.set(playerId, null);
       return null;
     }
 
@@ -41,7 +35,6 @@ class PathScoring {
       }
     }
 
-    this.playerPaths.set(playerId, longestPath);
     return longestPath;
   }
 

@@ -43,6 +43,7 @@ export class OnlineManager {
     this._endShown = false;
     this._pushing = false;
     this._pushPending = false;
+    this._gameId = null;       // id of the game currently built on this device
   }
 
   get active() { return this.status !== 'idle'; }
@@ -210,13 +211,13 @@ export class OnlineManager {
     this._endShown = false;
     this.game.buildHostedGame(config, this.mySlot);
     this._built = true;
+    this._gameId = this.game.gameState.state.gameId;
 
     const gs = this.game.gameState;
     let res;
     try {
       res = await this.client.start(this.code, this.token, {
         state: gs.toJSON(),
-        tileCounts: gs.tileSet.exportCounts ? gs.tileSet.exportCounts() : null,
         config,
       });
     } catch {
@@ -244,6 +245,7 @@ export class OnlineManager {
     this._endShown = false;
     this.game.buildHostedGame(config, this.mySlot);
     this._built = true;
+    this._gameId = this.game.gameState.state.gameId;
     document.getElementById('game-end-modal').style.display = 'none';
 
     const gs = this.game.gameState;
@@ -251,7 +253,6 @@ export class OnlineManager {
     try {
       res = await this.client.start(this.code, this.token, {
         state: gs.toJSON(),
-        tileCounts: gs.tileSet.exportCounts ? gs.tileSet.exportCounts() : null,
         config,
       });
     } catch {
@@ -274,6 +275,7 @@ export class OnlineManager {
 
     this.status = 'lobby';
     this._built = false;
+    this._gameId = null;
     this._endShown = false;
     this.lastSeq = res.seq;
     document.getElementById('game-end-modal')?.style.setProperty('display', 'none');
@@ -352,6 +354,7 @@ export class OnlineManager {
     if (isLobbyReset) {
       this._endShown = false;
       this._built = false;
+      this._gameId = null;
       this.status = 'lobby';
       this.lastSeq = res.seq;
       if (res.roster) { this.roster = res.roster; this._renderRoster(res.roster); }
@@ -364,9 +367,12 @@ export class OnlineManager {
 
     // Advance status monotonically: a late/stale poll must never drag us back
     // (e.g. from an optimistic 'playing' to the server's not-yet-updated 'lobby').
-    // Exception: a new game started by the host resets finished→playing, detected
-    // by firstMove=true on the incoming state.
-    const isRestart = res.state?.firstMove === true && this.status === 'finished';
+    // Exception: a new game started by the host (Play Again), detected by a
+    // new gameId on the incoming state (firstMove for states without one).
+    const incomingId = res.state?.gameId;
+    const isRestart = incomingId
+      ? (this._built && !!this._gameId && incomingId !== this._gameId)
+      : (res.state?.firstMove === true && this.status === 'finished');
     if (isRestart) {
       this._endShown = false;
       this.status = 'playing';
@@ -391,6 +397,11 @@ export class OnlineManager {
   adopt(snapshot) {
     this.config = snapshot.config || this.config;
     this.status = snapshot.status || this.status;
+    if (snapshot.state?.gameId) this._gameId = snapshot.state.gameId;
+    // The game's own state says whether it has ended (the room-level flag is
+    // a fallback for older snapshots).
+    const ended = snapshot.state && 'ended' in snapshot.state ? !!snapshot.state.ended : !!snapshot.ended;
+    const finalScores = snapshot.state?.finalScores || snapshot.finalScores || [];
 
     if (!this._built) {
       this.game.buildJoinedGame(this.config, snapshot, this.mySlot);
@@ -406,9 +417,9 @@ export class OnlineManager {
       document.getElementById('game-end-modal')?.style.setProperty('display', 'none');
     }
 
-    if ((snapshot.status === 'finished' || snapshot.ended) && !this._endShown) {
+    if ((snapshot.status === 'finished' || ended) && !this._endShown) {
       this._endShown = true;
-      this.game.showGameEndModal(snapshot.finalScores || []);
+      this.game.showGameEndModal(finalScores);
     }
   }
 
@@ -425,8 +436,7 @@ export class OnlineManager {
         const payload = {
           fromSlot: this.mySlot,
           state: gs.toJSON(),
-          tileCounts: gs.tileSet.exportCounts ? gs.tileSet.exportCounts() : null,
-          ended: !!gs._ended,
+            ended: !!gs._ended,
           finalScores: gs._finalScores || null,
         };
         let res;
@@ -511,6 +521,7 @@ export class OnlineManager {
     this.config = null;
     this.roster = [];
     this._built = false;
+    this._gameId = null;
     this._endShown = false;
     this.closeModal();
     (afterFn ?? (() => this.game.setupManager.showQuickStart()))();

@@ -3,18 +3,17 @@ const VERSION = '4.42';
 
 import { GameRegistry } from './core/game-registry.js';
 import { GameState } from './core/game-state.js?v=4.43';
-import { Player } from './core/player-state.js?v=4.43';
 import { StreetsTileSet } from './tile-sets/streets-tileset.js?v=4.43';
 import { ShapesTileSet } from './tile-sets/shapes-tileset.js?v=4.43';
 import { BasicRuleset } from './rules/basic-rules.js?v=4.43';
 import { StandardScoring } from './scoring/standard-scoring.js';
 import { StreetScoring } from './scoring/street-scoring.js?v=4.43';
 import { BoardManager } from './ui/board-manager.js?v=4.22';
-import { RackManager } from './ui/rack-manager.js?v=4.42';
+import { RackManager } from './ui/rack-manager.js?v=4.43';
 import { SetupManager } from './ui/setup-manager.js?v=4.24';
 import { PlayerUIManager } from './ui/player-ui.js?v=4.42';
 import { TournamentManager } from './core/tournament.js';
-import { OnlineManager } from './net/online-manager.js?v=4.36';
+import { OnlineManager } from './net/online-manager.js?v=4.43';
 import { AIController } from './core/ai-player.js?v=4.43';
 
 class Game {
@@ -302,6 +301,7 @@ class Game {
       timeLimit: cfg.timeLimit,
       specialStartTiles: cfg.specialStartTiles || null,
       seed: cfg.seed, // undefined = fresh random seed
+      rulesConfig: this._rulesConfig(cfg),
       ...(initialTilesArg ? { initialTiles: initialTilesArg } : {}) // only when needed
     });
 
@@ -400,6 +400,18 @@ class Game {
     const active = standardActive || specialActive;
     const zone = (active && opts.startZoneSize) ? ruleset._getStartZone(this.gameState.boardSize) : null;
     this.boardManager?.updateZoneOverlay(active, zone);
+  }
+
+  // The plain settings that shape play, recorded on the game state so a saved
+  // or synced game carries the rules it was played under.
+  _rulesConfig(cfg) {
+    const clone = (v) => (v == null ? null : JSON.parse(JSON.stringify(v)));
+    return {
+      tileSet: cfg.tileSet, ruleset: cfg.ruleset,
+      tileSetOptions: clone(cfg.tileSetOptions), rulesetOptions: clone(cfg.rulesetOptions),
+      scoringOptions: clone(cfg.scoringOptions),
+      enableTimer: !!cfg.enableTimer, timeLimit: cfg.timeLimit || 0,
+    };
   }
 
   _normalizeConfig(config) {
@@ -596,20 +608,19 @@ class Game {
     this._refreshOnlineView();
   }
 
+  // Adopt the full game state from a snapshot. Tile counts, path progress,
+  // RNG and end-of-game now travel inside the state; the room-level fields
+  // are only a fallback for snapshots from older clients.
   _applyOnlineSnapshotData(snapshot) {
     const s = snapshot.state;
     if (!s) return;
-    const gs = this.gameState;
-    gs.boardState = s.boardState;
-    gs.firstMove = s.firstMove;
-    gs.consecutiveSkips = s.consecutiveSkips || 0;
-    if (s.rng) gs.rng = { ...s.rng };
-    if (s.nextTileId) gs.nextTileId = s.nextTileId;
-    gs.playerManager.players = (s.players || []).map(p => Player.fromJSON(p));
-    gs.playerManager.currentPlayerIndex = s.currentPlayerIndex || 0;
-    gs._ended = !!snapshot.ended;
-    gs._finalScores = snapshot.finalScores || null;
-    if (snapshot.tileCounts && gs.tileSet.importCounts) gs.tileSet.importCounts(snapshot.tileCounts);
+    const merged = { ...s };
+    if (!merged.tileCounts && snapshot.tileCounts) merged.tileCounts = snapshot.tileCounts;
+    if (!('ended' in s)) {
+      merged.ended = !!snapshot.ended;
+      merged.finalScores = snapshot.finalScores || null;
+    }
+    this.gameState.loadState(merged);
   }
 
   _refreshOnlineView() {

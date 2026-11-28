@@ -9,67 +9,49 @@ export const DEFAULT_PLAYER_COLORS = [
     '#1f9100'   // Green - Player 4
 ];
 
-export class Player {
-    constructor(name, id = null) {
-        this.id = id || generateId();
-        this.name = name;
-        this.score = 0;
-        this.bonusScore = 0;
-        this.tally = {}; // key -> { label, points } accumulated per score component
-        this.tiles = [];
-        this.color = null;
-        this.aiLevel = null; // null = human; 'easy' | 'normal' | 'hard' for bots
-    }
+// Players are plain data (part of the serialisable game state).
+export function createPlayer(name, id = null) {
+    return {
+        id: id || generateId(),
+        name,
+        score: 0,
+        bonusScore: 0,
+        tally: {},      // key -> { label, points } accumulated per score component
+        tiles: [],
+        color: null,
+        aiLevel: null,  // null = human; 'easy' | 'normal' | 'hard' for bots
+        tilesPlayed: 0,
+    };
+}
 
-    addScore(points, isBonus = false) {
-        this.score += points;
-        if (isBonus) {
-            this.bonusScore += points;
-        }
-    }
-
-    setTiles(tiles) {
-        this.tiles = tiles;
-    }
-
-    setColor(color) {
-        this.color = color;
-    }
-
-    removeTile(tileId) {
-        const index = this.tiles.findIndex(t => t.id === tileId);
-        if (index !== -1) {
-            this.tiles.splice(index, 1);
-        }
-    }
-
-    addTile(tile) {
-        this.tiles.push(tile);
-    }
-
-    // Rebuild a Player (with methods) from a serialized snapshot. Used when
-    // adopting a remote game state in online play.
-    static fromJSON(obj) {
-        const p = new Player(obj.name, obj.id);
-        p.score = obj.score || 0;
-        p.bonusScore = obj.bonusScore || 0;
-        p.tally = obj.tally || {};
-        p.tiles = obj.tiles || [];
-        p.color = obj.color || null;
-        p.aiLevel = obj.aiLevel || null;
-        return p;
-    }
+// Plain copy of a player from a snapshot, with defaults for missing fields.
+export function normalizePlayer(obj) {
+    return {
+        ...createPlayer(obj.name, obj.id),
+        score: obj.score || 0,
+        bonusScore: obj.bonusScore || 0,
+        // {} may arrive as [] after a trip through PHP: keep it a plain object.
+        tally: obj.tally && typeof obj.tally === 'object' ? { ...obj.tally } : {},
+        tiles: obj.tiles || [],
+        color: obj.color || null,
+        aiLevel: obj.aiLevel || null,
+        tilesPlayed: obj.tilesPlayed || 0,
+    };
 }
 
 export class PlayerManager {
     constructor(gameState) {
         this.gameState = gameState;
-        this.players = [];
-        this.currentPlayerIndex = 0;
         this.turnTimer = null;
         this.timerEnabled = false;
         this.timeLimit = 0;
     }
+
+    // Players and turn live in the game's plain state.
+    get players() { return this.gameState.state.players; }
+    set players(v) { this.gameState.state.players = v; }
+    get currentPlayerIndex() { return this.gameState.state.currentPlayerIndex; }
+    set currentPlayerIndex(v) { this.gameState.state.currentPlayerIndex = v; }
 
     initializePlayers(playerConfigs) {
         // Use default player colors if not specified
@@ -78,11 +60,11 @@ export class PlayerManager {
         );
 
         this.players = playerConfigs.map((config, index) => {
-            const player = new Player(config.name, `p${index}`);
+            const player = createPlayer(config.name, `p${index}`);
 
             // Set player color
             const playerColor = playerColors[index];
-            player.setColor(playerColor);
+            player.color = playerColor;
 
             // Mark computer-controlled seats (null/undefined = human)
             player.aiLevel = config.ai || null;
@@ -98,7 +80,7 @@ export class PlayerManager {
             // Fill the rack with generated tiles (special tile types already counted)
             for (let j = 0; j < this.gameState.rackSize; j++) {
                 const tile = this.gameState.tileSet.generateTile(index, playerConfigs.length, this.gameState.tileCtx());
-                if (tile) player.addTile(tile);
+                if (tile) player.tiles.push(tile);
             }
 
             return player;
@@ -151,8 +133,9 @@ export class PlayerManager {
     replaceTile(playerId, oldTileId, newTile) {
         const player = this.players.find(p => p.id === playerId);
         if (player) {
-            player.removeTile(oldTileId);
-            if (newTile) player.addTile(newTile);
+            const index = player.tiles.findIndex(t => t.id === oldTileId);
+            if (index !== -1) player.tiles.splice(index, 1);
+            if (newTile) player.tiles.push(newTile);
         }
     }
 
@@ -173,7 +156,7 @@ export class PlayerManager {
             const tile = this._makeSpecialTile(type);
             tile.backgroundColor = player.color;
             specials.push(tile);
-            this.gameState.tileSet.notifyTileDealt?.(playerIndex, tile);
+            this.gameState.tileSet.notifyTileDealt?.(playerIndex, tile, this.gameState.state.tileCounts);
         }
         player.tiles.unshift(...specials); // prepend so they appear first in the rack
     }
@@ -203,7 +186,7 @@ export class PlayerManager {
     updatePlayerScore(playerId, points, bonusPoints = 0, breakdown = null) {
         const player = this.getPlayerById(playerId);
         if (player) {
-            player.addScore(points);
+            player.score += points;
             if (bonusPoints) player.bonusScore += bonusPoints;
 
             // Tally what each score was made up of

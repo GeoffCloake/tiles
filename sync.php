@@ -234,9 +234,13 @@ case 'start': {
     $resp = with_room($ROOMS, $code, function ($room) use ($token, $state, $counts, $config) {
         if (!$room) return array(null, array('ok' => false, 'error' => 'not_found'));
         if (!hash_equals((string)$room['hostToken'], $token)) return array(null, array('ok' => false, 'error' => 'not_host'));
-        $room['status']     = 'playing';
-        $room['state']      = $state;
-        $room['tileCounts'] = $counts;
+        $room['status']      = 'playing';
+        $room['state']       = $state;
+        $room['tileCounts']  = $counts;
+        // A new game (incl. Play Again) starts un-ended; without this, guests
+        // polling after a rematch saw the previous game's ended/finalScores.
+        $room['ended']       = false;
+        $room['finalScores'] = null;
         if ($config !== null) $room['config'] = $config;
         $room['seq']++;
         $room['updatedAt'] = time();

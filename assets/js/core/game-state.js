@@ -1,25 +1,74 @@
 // assets/js/core/game-state.js
-import { PlayerManager } from './player-state.js?v=4.43';
+import { PlayerManager, normalizePlayer } from './player-state.js?v=4.43';
 import { DEFAULT_BOARD_SIZE, DEFAULT_RACK_SIZE } from '../utils/game-utils.js?v=4.43';
 import { placeInitialTiles } from '../utils/initial-tiles-utils.js?v=4.43';
-import { createRng, nextFloat } from '../utils/rng.js?v=4.43';
+import { createRng, nextFloat, randomSeed } from '../utils/rng.js?v=4.43';
 
+export const STATE_VERSION = 2;
+
+const newGameId = () => `${Date.now().toString(36)}-${randomSeed().toString(36)}`;
+
+// The whole game as plain, JSON-serialisable data. Everything that decides
+// what happens next lives here (board, racks, scores, turn, tile counts, path
+// progress, RNG), so a game can be saved, sent online and restored exactly.
+export function createEmptyState({ boardSize, rackSize, maxTilesPerPlayer = 0, seed, rulesConfig = null } = {}) {
+    const size = boardSize || DEFAULT_BOARD_SIZE;
+    return {
+        version: STATE_VERSION,
+        gameId: newGameId(),
+        config: rulesConfig,
+        boardSize: size,
+        rackSize: rackSize || DEFAULT_RACK_SIZE,
+        maxTilesPerPlayer: maxTilesPerPlayer || 0,
+        boardState: Array.from({ length: size }, () => Array(size).fill(null)),
+        players: [],
+        currentPlayerIndex: 0,
+        turn: 0,
+        firstMove: true,
+        consecutiveSkips: 0,   // passes in a row; a full round of passes ends the game
+        ended: false,
+        finalScores: null,
+        tileCounts: {},        // playerIndex -> per-tile-type counts dealt (tile caps)
+        bestPaths: {},         // playerId -> { length, score, borderReached } (instant path scoring)
+        rng: createRng(seed),
+        nextTileId: 1,
+    };
+}
+
+// Key/value maps must stay plain objects. PHP's json_decode(..., true) turns
+// an empty {} into [] (and {"0":..,"1":..} into a list) when a snapshot goes
+// through sync.php; an array would silently drop string keys later.
+const asMap = (v) => (v && typeof v === 'object' ? { ...v } : {});
+
+// Fill in anything an older snapshot lacks, and copy so the caller's object
+// is never shared with the live game.
+export function normalizeState(raw) {
+    const s = JSON.parse(JSON.stringify(raw || {}));
+    const base = createEmptyState({ boardSize: s.boardSize, rackSize: s.rackSize });
+    const out = { ...base, ...s };
+    out.version = STATE_VERSION;
+    out.players = (s.players || []).map(normalizePlayer);
+    out.tileCounts = Object.fromEntries(Object.entries(asMap(s.tileCounts)).map(([k, v]) => [k, asMap(v)]));
+    out.bestPaths = asMap(s.bestPaths);
+    out.rng = s.rng || base.rng;
+    out.ended = !!s.ended;
+    out.finalScores = s.finalScores || null;
+    return out;
+}
+
+// GameState is the facade the UI, rules and AI talk to. It owns the plain
+// `state` plus things that are not game data: the event emitter, the current
+// selection/rotation, the online input lock and broadcast hook.
 export class GameState {
     constructor(config) {
-        this.boardSize = config.boardSize || DEFAULT_BOARD_SIZE;
-        this.rackSize = config.rackSize || DEFAULT_RACK_SIZE;
-        this.maxTilesPerPlayer = config.maxTilesPerPlayer || 0;
         this.tileSet = config.tileSet;
         this.ruleset = config.ruleset;
         this.scoringSystem = config.scoringSystem;
 
-        this.boardState = Array(this.boardSize).fill(null)
-            .map(() => Array(this.boardSize).fill(null));
+        this.state = createEmptyState(config);
+
         this.selectedTile = null;
         this.currentRotation = 0;
-        this.firstMove = true;
-        // Passes in a row (skip or timer expiry). A full round of passes ends the game.
-        this.consecutiveSkips = 0;
 
         // Online play: when locked, local input (select/rotate/place) is ignored
         // because it isn't this device's turn. Set by the OnlineManager.
@@ -27,15 +76,8 @@ export class GameState {
         // Optional hook invoked after a committed local move, so the online
         // layer can broadcast the resulting snapshot. No-op in hotseat play.
         this.onLocalCommit = null;
-        this._ended = false;
-        this._finalScores = null;
 
         this.eventHandlers = new Map();
-
-        // Seeded randomness: every tile draw, starter tile and id comes from
-        // this state, so the game can be reproduced from its seed.
-        this.rng = createRng(config.seed);
-        this.nextTileId = 1;
 
         this.specialStartConfig = config.specialStartTiles || null;
         this.playerManager = new PlayerManager(this);
@@ -50,6 +92,27 @@ export class GameState {
         if (config.initialTiles) {
             this.initializeBoard(config.initialTiles);
         }
+    }
+
+    // ---- Facade accessors onto the plain state ----
+    get boardSize() { return this.state.boardSize; }
+    get rackSize() { return this.state.rackSize; }
+    get maxTilesPerPlayer() { return this.state.maxTilesPerPlayer; }
+    get boardState() { return this.state.boardState; }
+    get players() { return this.state.players; }
+    get firstMove() { return this.state.firstMove; }
+    set firstMove(v) { this.state.firstMove = v; }
+    get consecutiveSkips() { return this.state.consecutiveSkips; }
+    set consecutiveSkips(v) { this.state.consecutiveSkips = v; }
+    get bestPaths() { return this.state.bestPaths; }
+    get _ended() { return this.state.ended; }
+    get _finalScores() { return this.state.finalScores; }
+
+    // Replace the whole game with a snapshot (online adoption, load).
+    loadState(raw) {
+        this.state = normalizeState(raw);
+        this.selectedTile = null;
+        this.currentRotation = 0;
     }
 
     initializeBoard(config) {
@@ -86,11 +149,12 @@ export class GameState {
         }
     }
 
-    // Random source and id generator handed to the tile set (seeded).
+    // Seeded random source, id generator and tile-cap counts for the tile set.
     tileCtx() {
         return {
-            random: () => nextFloat(this.rng),
-            newId: () => `t${this.nextTileId++}`,
+            random: () => nextFloat(this.state.rng),
+            newId: () => `t${this.state.nextTileId++}`,
+            counts: this.state.tileCounts,
         };
     }
 
@@ -172,11 +236,15 @@ export class GameState {
             return { success: false, reason: 'Invalid placement' };
         }
 
+        const currentPlayer = this.getCurrentPlayer();
         const result = this.scoringSystem.calculateScore(this, position, rotatedTile);
         // Handle object or number return
         const score = typeof result === 'object' ? result.total : result;
         const bonus = typeof result === 'object' ? result.bonus : 0;
         const breakdown = typeof result === 'object' ? result.breakdown : null;
+        // Path progress is returned by scoring, never written by it.
+        if (result?.bestPath) this.state.bestPaths[result.bestPath.playerId] = result.bestPath.entry;
+        if (result && 'path' in result) this.emit('pathUpdate', { playerId: currentPlayer.id, path: result.path });
 
         this.boardState[y][x] = rotatedTile;
 
@@ -188,7 +256,6 @@ export class GameState {
             rotatedTile.claimed = false;
         }
 
-        const currentPlayer = this.getCurrentPlayer();
         this.playerManager.updatePlayerScore(currentPlayer.id, score, bonus, breakdown);
 
         // Claim any bonus tiles now connected to this player's street path
@@ -232,6 +299,7 @@ export class GameState {
         }
 
         this.consecutiveSkips = 0;
+        this.state.turn++;
         this.nextTurn();
 
         this.emit('tilePlaced', { position, tile: rotatedTile, score: score + claimScore, bonus: bonus + claimScore, breakdown, claimed });
@@ -305,45 +373,23 @@ export class GameState {
 
         finalScores.sort((a, b) => b.score - a.score);
 
-        // Record on the state so online play can broadcast the result.
-        this._ended = true;
-        this._finalScores = finalScores;
+        // Recorded on the state so online play can broadcast the result.
+        this.state.ended = true;
+        this.state.finalScores = finalScores;
 
         this.playerManager.stopTurnTimer();
         this.emit('gameEnd', finalScores);
     }
 
+    // A deep copy of the plain state (safe to send or store).
     toJSON() {
-        return {
-            boardSize: this.boardSize,
-            rackSize: this.rackSize,
-            maxTilesPerPlayer: this.maxTilesPerPlayer,
-            boardState: this.boardState,
-            players: this.playerManager.players,
-            currentPlayerIndex: this.playerManager.currentPlayerIndex,
-            firstMove: this.firstMove,
-            consecutiveSkips: this.consecutiveSkips,
-            rng: { ...this.rng },
-            nextTileId: this.nextTileId
-        };
+        return JSON.parse(JSON.stringify(this.state));
     }
 
     static fromJSON(json, config) {
-        const gameState = new GameState({
-            ...config,
-            boardSize: json.boardSize,
-            rackSize: json.rackSize,
-            maxTilesPerPlayer: json.maxTilesPerPlayer || 0
-        });
-
-        gameState.boardState = json.boardState;
-        gameState.playerManager.players = json.players;
-        gameState.playerManager.currentPlayerIndex = json.currentPlayerIndex;
-        gameState.firstMove = json.firstMove;
-        gameState.consecutiveSkips = json.consecutiveSkips || 0;
-        if (json.rng) gameState.rng = { ...json.rng };
-        if (json.nextTileId) gameState.nextTileId = json.nextTileId;
-
+        const { players, initialTiles, ...rest } = config || {};
+        const gameState = new GameState(rest);
+        gameState.loadState(json);
         return gameState;
     }
 }
