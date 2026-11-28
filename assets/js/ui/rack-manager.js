@@ -26,6 +26,22 @@ export class RackManager {
         if (this.showValidMovesButton) {
             this.showValidMovesButton.onclick = () => this.toggleValidMoves();
         }
+
+        // Hover preview on highlighted cells. One delegated listener on the
+        // board; cells are never replaced, so BoardManager keeps sole ownership
+        // of board clicks.
+        const board = document.getElementById('board');
+        if (board) {
+            board.addEventListener('mouseover', (e) => {
+                const cell = e.target.closest('.tile');
+                if (cell && board.contains(cell)) this.showTilePreview(cell);
+            });
+            board.addEventListener('mouseout', (e) => {
+                const cell = e.target.closest('.tile');
+                if (!cell || cell.contains(e.relatedTarget)) return;
+                cell.querySelector('.tile-preview')?.remove();
+            });
+        }
     }
 
     updateRack(tiles) {
@@ -278,55 +294,33 @@ export class RackManager {
             const cell = boardCells[index];
             if (cell) {
                 cell.classList.add('valid-placement');
-                
-                // Add preview of rotated tile
-                this.showTilePreview(cell, x, y);
             }
         });
     }
 
-    showTilePreview(cell, x, y) {
-        // Remove any existing preview handlers
-        const clone = cell.cloneNode(true);
-        cell.parentNode.replaceChild(clone, cell);
-        
-        // Add new preview handlers
-        clone.addEventListener('mouseenter', () => {
-            if (!this.gameState.selectedTile) return;
-            
-            const previewCanvas = document.createElement('canvas');
-            previewCanvas.classList.add('tile-preview');
-            previewCanvas.width = clone.clientWidth;
-            previewCanvas.height = clone.clientHeight;
-            
-            // Render preview with current rotation
-            this.gameState.tileSet.renderTile(
-                this.gameState.selectedTile,
-                previewCanvas,
-                this.gameState.currentRotation
-            );
-            
-            // Add semi-transparent overlay
-            const ctx = previewCanvas.getContext('2d');
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
-            ctx.fillRect(0, 0, previewCanvas.width, previewCanvas.height);
-            
-            clone.appendChild(previewCanvas);
-        });
-        
-        clone.addEventListener('mouseleave', () => {
-            const preview = clone.querySelector('.tile-preview');
-            if (preview) {
-                preview.remove();
-            }
-        });
+    showTilePreview(cell) {
+        if (!this.gameState?.selectedTile) return;
+        if (!cell.classList.contains('valid-placement')) return;
+        if (cell.querySelector('.tile-preview')) return;
 
-        // Preserve the original click handler
-        clone.onclick = () => {
-            if (this.gameState.selectedTile) {
-                this.gameState.placeTile({x, y});
-            }
-        };
+        const previewCanvas = document.createElement('canvas');
+        previewCanvas.classList.add('tile-preview');
+        previewCanvas.width = cell.clientWidth;
+        previewCanvas.height = cell.clientHeight;
+
+        // Render preview with current rotation
+        this.gameState.tileSet.renderTile(
+            this.gameState.selectedTile,
+            previewCanvas,
+            this.gameState.currentRotation
+        );
+
+        // Add semi-transparent overlay
+        const ctx = previewCanvas.getContext('2d');
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
+        ctx.fillRect(0, 0, previewCanvas.width, previewCanvas.height);
+
+        cell.appendChild(previewCanvas);
     }
 
     clearValidMoves() {
