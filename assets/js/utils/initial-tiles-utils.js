@@ -1,4 +1,5 @@
 // utils/initial-tiles-utils.js
+import { getRotatedSides } from './game-utils.js?v=4.43';
 
 /**
  * Generates and places initial tiles using the game's ruleset
@@ -253,10 +254,7 @@ function isValidTilePlacement(gameState, position, tile, placedTiles, isBorder) 
     const boardSize = gameState.boardSize;
 
     // Get rotated sides
-    let tileSides = [...tile.sides];
-    for (let i = 0; i < tile.rotation; i++) {
-        tileSides.unshift(tileSides.pop());
-    }
+    const tileSides = getRotatedSides(tile);
 
     // *** Global behavior for arrangement vs. edge rule ***
     // Apply edge rule ONLY if the Border Rule option is enabled.
@@ -303,10 +301,7 @@ function isValidTilePlacement(gameState, position, tile, placedTiles, isBorder) 
         }
 
         // Get rotated sides for adjacent tile
-        let adjSides = [...adjTile.sides];
-        for (let i = 0; i < adjTile.rotation; i++) {
-            adjSides.unshift(adjSides.pop());
-        }
+        const adjSides = getRotatedSides(adjTile);
 
         // If blanks are allowed to match, let those pass
         if (gameState.ruleset.options.allowBlankMatches) {

@@ -2,6 +2,7 @@
 import { TileSet } from '../core/base-classes.js';
 import { DEFAULT_PLAYER_COLORS } from '../core/player-state.js';
 import { renderPattern } from '../utils/canvas-utils.js';
+import { rotateSides } from '../utils/game-utils.js?v=4.43';
 
 class StreetsTileSet extends TileSet {
   constructor() {
@@ -175,7 +176,7 @@ class StreetsTileSet extends TileSet {
     const twoFold  = tile.sides[0] === tile.sides[2] && tile.sides[1] === tile.sides[3] && tile.sides[0] !== tile.sides[1];
     const maxRot   = allSame ? 1 : twoFold ? 2 : 4;
     const rot      = Math.floor(Math.random() * maxRot);
-    for (let i = 0; i < rot; i++) tile.sides.unshift(tile.sides.pop());
+    tile.sides = rotateSides(tile.sides, rot); // baked into base sides (rotation stays 0)
 
     // Track per-player count for all tile types
     if (shape.key) {
@@ -225,7 +226,8 @@ class StreetsTileSet extends TileSet {
     return tile;
   }
 
-  renderTile(tile, canvas, rotation = 0, pathColor = null, pathEdges = null) {
+  // `rotation` is the rotation to draw; it defaults to the tile's own.
+  renderTile(tile, canvas, rotation = null, pathColor = null, pathEdges = null) {
     const ctx = canvas.getContext('2d');
     const size = canvas.width;
 
@@ -238,8 +240,8 @@ class StreetsTileSet extends TileSet {
     ctx.fillStyle = tile.backgroundColor || '#ffffff';
     ctx.fillRect(0, 0, size, size);
 
-    const rotatedSides = [...tile.sides];
-    for (let i = 0; i < (rotation || tile.rotation || 0); i++) rotatedSides.unshift(rotatedSides.pop());
+    const rot = rotation ?? tile.rotation ?? 0;
+    const rotatedSides = rotateSides(tile.sides, rot);
 
     rotatedSides.forEach((side, index) => renderPattern(ctx, size, this.patterns[side], index));
 
@@ -250,7 +252,7 @@ class StreetsTileSet extends TileSet {
     }
 
     // Special overlays on top of road graphics
-    if (tile.type === 'tunnel')     this._drawTunnelOverlay(ctx, size, rotation || tile.rotation || 0, tile.backgroundColor || '#ffffff');
+    if (tile.type === 'tunnel')     this._drawTunnelOverlay(ctx, size, rot, tile.backgroundColor || '#ffffff');
     if (tile.type === 'private')    this._drawPrivateIndicator(ctx, size, tile, rotatedSides);
     if (tile.type === 'roadblock')  this._drawRoadblockOverlay(ctx, size);
 

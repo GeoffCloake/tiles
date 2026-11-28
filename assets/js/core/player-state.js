@@ -1,5 +1,5 @@
 // assets/js/core/player-state.js
-import { generateId } from '../utils/game-utils.js';
+import { generateId } from '../utils/game-utils.js?v=4.43';
 
 export const DEFAULT_PLAYER_COLORS = [
     '#FFFFFF',  // White - Single player

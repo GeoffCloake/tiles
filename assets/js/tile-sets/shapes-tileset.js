@@ -1,6 +1,6 @@
 // tile-sets/shapes-tileset.js
 import { TileSet } from '../core/base-classes.js';
-import { colors, designPatterns } from '../utils/game-utils.js';
+import { colors, designPatterns, rotateSides } from '../utils/game-utils.js?v=4.43';
 
 export class ShapesTileSet extends TileSet {
     constructor() {
@@ -39,7 +39,8 @@ export class ShapesTileSet extends TileSet {
         };
     }
 
-    renderTile(tile, canvas, rotation = 0) {
+    // `rotation` is the rotation to draw; it defaults to the tile's own.
+    renderTile(tile, canvas, rotation = null) {
         const ctx = canvas.getContext('2d');
         const size = canvas.width;
 
@@ -56,11 +57,7 @@ export class ShapesTileSet extends TileSet {
             ctx.fill();
         }
 
-        // Rotate sides if needed
-        const rotatedSides = [...tile.sides];
-        for (let i = 0; i < rotation; i++) {
-            rotatedSides.unshift(rotatedSides.pop());
-        }
+        const rotatedSides = rotateSides(tile.sides, rotation ?? tile.rotation ?? 0);
 
         // Draw each side
         rotatedSides.forEach((colorName, index) => {

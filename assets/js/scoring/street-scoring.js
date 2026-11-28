@@ -2,8 +2,9 @@
 // Streets tile set scoring: shared adjacency scoring (street-to-street
 // connections) plus centre pattern, intersection and centre placement
 // bonuses, and path scoring between Centre Squares and Bonus Circles.
-import { AdjacencyScoring } from './adjacency-scoring.js';
-import { PathScoring } from './path-scoring.js?v=3.0';
+import { AdjacencyScoring } from './adjacency-scoring.js?v=4.43';
+import { getRotatedSides } from '../utils/game-utils.js?v=4.43';
+import { PathScoring } from './path-scoring.js?v=4.43';
 
 export class StreetScoring extends AdjacencyScoring {
     constructor(options = {}) {
@@ -183,8 +184,7 @@ export class StreetScoring extends AdjacencyScoring {
             const { x, y } = position;
             const placedTile = gameState.boardState[y][x];
             if (placedTile) {
-                let placedSides = [...placedTile.sides];
-                for (let i = 0; i < (placedTile.rotation || 0); i++) placedSides.unshift(placedSides.pop());
+                const placedSides = getRotatedSides(placedTile);
 
                 const dirs = [
                     { dx:  0, dy: -1, myEdge: 0, theirEdge: 2 },
@@ -199,8 +199,7 @@ export class StreetScoring extends AdjacencyScoring {
                     const t = gameState.boardState[ny]?.[nx];
                     if (!t?.isBonusTile || t.claimed) continue;
 
-                    let bonusSides = [...t.sides];
-                    for (let i = 0; i < (t.rotation || 0); i++) bonusSides.unshift(bonusSides.pop());
+                    const bonusSides = getRotatedSides(t);
 
                     if (placedSides[myEdge] === 'street' && bonusSides[theirEdge] === 'street') {
                         t.claimed = true;

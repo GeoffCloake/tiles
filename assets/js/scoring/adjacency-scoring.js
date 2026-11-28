@@ -4,6 +4,7 @@
 //   - edgesMatch(tileSide, adjacentSide): what counts as a scoring connection
 //   - calculateBonuses(gameState, position, tile): extra points beyond connections
 import { ScoringSystem } from '../core/base-classes.js';
+import { getRotatedSides } from '../utils/game-utils.js?v=4.43';
 
 export class AdjacencyScoring extends ScoringSystem {
     constructor(config = {}) {
@@ -69,16 +70,6 @@ export class AdjacencyScoring extends ScoringSystem {
         return { total, bonus, breakdown };
     }
 
-    getRotatedSides(tile) {
-        const sides = [...tile.sides];
-        if (tile.rotation) {
-            for (let i = 0; i < tile.rotation; i++) {
-                sides.unshift(sides.pop());
-            }
-        }
-        return sides;
-    }
-
     forEachAdjacentTile(gameState, position, callback) {
         const { x, y } = position;
         const adjacentPositions = [
@@ -100,11 +91,11 @@ export class AdjacencyScoring extends ScoringSystem {
     }
 
     countMatches(gameState, position, tile) {
-        const tileSides = this.getRotatedSides(tile);
+        const tileSides = getRotatedSides(tile);
         let matches = 0;
 
         this.forEachAdjacentTile(gameState, position, (adjacentTile, tileEdge, adjacentEdge) => {
-            const adjacentSides = this.getRotatedSides(adjacentTile);
+            const adjacentSides = getRotatedSides(adjacentTile);
             if (this.edgesMatch(tileSides[tileEdge], adjacentSides[adjacentEdge])) {
                 matches++;
             }

@@ -16,6 +16,8 @@
 //            keep the road network open and block opponents, rather than just
 //            grabbing the best immediate score.
 
+import { rotateSides } from '../utils/game-utils.js?v=4.43';
+
 const THINK_MS = 650;         // visible "thinking" pause before an AI plays
 const THINK_JITTER_MS = 450;  // a little randomness so it feels less robotic
 const AI_PATH_BUDGET = 20000; // cap path-search work while weighing candidates
@@ -743,8 +745,6 @@ export class AIController {
   }
 
   _rotatedSides(sides, rotation) {
-    const s = [...sides];
-    for (let i = 0; i < (rotation || 0); i++) s.unshift(s.pop());
-    return s;
+    return rotateSides(sides, rotation);
   }
 }

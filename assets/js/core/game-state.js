@@ -1,7 +1,7 @@
 // assets/js/core/game-state.js
 import { PlayerManager } from './player-state.js?v=4.42';
-import { DEFAULT_BOARD_SIZE, DEFAULT_RACK_SIZE } from '../utils/game-utils.js';
-import { placeInitialTiles } from '../utils/initial-tiles-utils.js?v=4.21';
+import { DEFAULT_BOARD_SIZE, DEFAULT_RACK_SIZE } from '../utils/game-utils.js?v=4.43';
+import { placeInitialTiles } from '../utils/initial-tiles-utils.js?v=4.43';
 
 export class GameState {
     constructor(config) {
@@ -127,20 +127,13 @@ export class GameState {
         return this.currentRotation;
     }
 
+    // Valid cells for a tile. The selected tile is checked at the current
+    // rotation; any other tile at its own `rotation`.
     getValidMoves(tile) {
         if (!tile) return [];
-
-        let tileToCheck = tile;
-        if (this.currentRotation > 0 && tile === this.selectedTile) {
-            tileToCheck = {
-                ...tile,
-                sides: [...tile.sides]
-            };
-            for (let i = 0; i < this.currentRotation; i++) {
-                tileToCheck.sides.unshift(tileToCheck.sides.pop());
-            }
-        }
-
+        const tileToCheck = tile === this.selectedTile
+            ? { ...tile, rotation: this.currentRotation }
+            : tile;
         return this.ruleset.getValidMoves(this, tileToCheck);
     }
 
@@ -159,12 +152,7 @@ export class GameState {
             return { success: false, reason: 'Position already occupied' };
         }
 
-        const rotatedTile = {
-            ...this.selectedTile,
-            sides: [...this.selectedTile.sides],
-            rotation: this.currentRotation,
-            backgroundColor: this.selectedTile.backgroundColor
-        };
+        const rotatedTile = { ...this.selectedTile, rotation: this.currentRotation };
 
         if (!this.ruleset.isValidPlacement(this, position, rotatedTile)) {
             return { success: false, reason: 'Invalid placement' };
@@ -269,14 +257,7 @@ export class GameState {
         const hasValidMoves = this.playerManager.players.some(player =>
             player.tiles.some(tile => {
                 for (let rotation = 0; rotation < 4; rotation++) {
-                    const rotatedTile = {
-                        ...tile,
-                        sides: [...tile.sides]
-                    };
-                    for (let i = 0; i < rotation; i++) {
-                        rotatedTile.sides.unshift(rotatedTile.sides.pop());
-                    }
-                    if (this.getValidMoves(rotatedTile).length > 0) {
+                    if (this.ruleset.getValidMoves(this, { ...tile, rotation }).length > 0) {
                         return true;
                     }
                 }

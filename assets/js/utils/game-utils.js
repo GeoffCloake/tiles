@@ -18,6 +18,15 @@ export const rotateArray = (arr, times) => {
     return result;
 };
 
+// Tile rotation convention (used everywhere): a tile stores its base `sides`
+// [N, E, S, W] plus `rotation` (0-3 quarter turns clockwise). These helpers are
+// the only place a rotation is applied.
+export const rotateSides = (sides, rotation = 0) =>
+    rotateArray(sides || [], (((rotation || 0) % 4) + 4) % 4);
+
+export const getRotatedSides = (tile) =>
+    tile ? rotateSides(tile.sides, tile.rotation) : [];
+
 // Design patterns for tile sides
 export const designPatterns = {
     Blank: {
