@@ -112,15 +112,8 @@ export class GameState {
 
         this.currentRotation = (this.currentRotation + 1) % 4;
 
-        const rotatedTile = {
-            ...this.selectedTile,
-            sides: [...this.selectedTile.sides],
-            rotation: this.currentRotation
-        };
-
-        for (let i = 0; i < this.currentRotation; i++) {
-            rotatedTile.sides.unshift(rotatedTile.sides.pop());
-        }
+        // Base sides + rotation: the ruleset applies the rotation (once).
+        const rotatedTile = { ...this.selectedTile, rotation: this.currentRotation };
 
         const validMoves = this.getValidMoves(rotatedTile);
 
