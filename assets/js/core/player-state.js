@@ -1,5 +1,5 @@
 // assets/js/core/player-state.js
-import { generateId } from '../utils/game-utils.js';
+import { generateId } from '../utils/game-utils.js?v=4.43';
 
 export const DEFAULT_PLAYER_COLORS = [
     '#FFFFFF',  // White - Single player
@@ -9,67 +9,46 @@ export const DEFAULT_PLAYER_COLORS = [
     '#1f9100'   // Green - Player 4
 ];
 
-export class Player {
-    constructor(name, id = null) {
-        this.id = id || generateId();
-        this.name = name;
-        this.score = 0;
-        this.bonusScore = 0;
-        this.tally = {}; // key -> { label, points } accumulated per score component
-        this.tiles = [];
-        this.color = null;
-        this.aiLevel = null; // null = human; 'easy' | 'normal' | 'hard' for bots
-    }
+// Players are plain data (part of the serialisable game state).
+export function createPlayer(name, id = null) {
+    return {
+        id: id || generateId(),
+        name,
+        score: 0,
+        bonusScore: 0,
+        tally: {},      // key -> { label, points } accumulated per score component
+        tiles: [],
+        color: null,
+        aiLevel: null,  // null = human; 'easy' | 'normal' | 'hard' for bots
+        tilesPlayed: 0,
+    };
+}
 
-    addScore(points, isBonus = false) {
-        this.score += points;
-        if (isBonus) {
-            this.bonusScore += points;
-        }
-    }
-
-    setTiles(tiles) {
-        this.tiles = tiles;
-    }
-
-    setColor(color) {
-        this.color = color;
-    }
-
-    removeTile(tileId) {
-        const index = this.tiles.findIndex(t => t.id === tileId);
-        if (index !== -1) {
-            this.tiles.splice(index, 1);
-        }
-    }
-
-    addTile(tile) {
-        this.tiles.push(tile);
-    }
-
-    // Rebuild a Player (with methods) from a serialized snapshot. Used when
-    // adopting a remote game state in online play.
-    static fromJSON(obj) {
-        const p = new Player(obj.name, obj.id);
-        p.score = obj.score || 0;
-        p.bonusScore = obj.bonusScore || 0;
-        p.tally = obj.tally || {};
-        p.tiles = obj.tiles || [];
-        p.color = obj.color || null;
-        p.aiLevel = obj.aiLevel || null;
-        return p;
-    }
+// Plain copy of a player from a snapshot, with defaults for missing fields.
+export function normalizePlayer(obj) {
+    return {
+        ...createPlayer(obj.name, obj.id),
+        score: obj.score || 0,
+        bonusScore: obj.bonusScore || 0,
+        // {} may arrive as [] after a trip through PHP: keep it a plain object.
+        tally: obj.tally && typeof obj.tally === 'object' ? { ...obj.tally } : {},
+        tiles: obj.tiles || [],
+        color: obj.color || null,
+        aiLevel: obj.aiLevel || null,
+        tilesPlayed: obj.tilesPlayed || 0,
+    };
 }
 
 export class PlayerManager {
     constructor(gameState) {
         this.gameState = gameState;
-        this.players = [];
-        this.currentPlayerIndex = 0;
-        this.turnTimer = null;
-        this.timerEnabled = false;
-        this.timeLimit = 0;
     }
+
+    // Players and turn live in the game's plain state.
+    get players() { return this.gameState.state.players; }
+    set players(v) { this.gameState.state.players = v; }
+    get currentPlayerIndex() { return this.gameState.state.currentPlayerIndex; }
+    set currentPlayerIndex(v) { this.gameState.state.currentPlayerIndex = v; }
 
     initializePlayers(playerConfigs) {
         // Use default player colors if not specified
@@ -78,11 +57,11 @@ export class PlayerManager {
         );
 
         this.players = playerConfigs.map((config, index) => {
-            const player = new Player(config.name);
+            const player = createPlayer(config.name, `p${index}`);
 
             // Set player color
             const playerColor = playerColors[index];
-            player.setColor(playerColor);
+            player.color = playerColor;
 
             // Mark computer-controlled seats (null/undefined = human)
             player.aiLevel = config.ai || null;
@@ -97,8 +76,8 @@ export class PlayerManager {
 
             // Fill the rack with generated tiles (special tile types already counted)
             for (let j = 0; j < this.gameState.rackSize; j++) {
-                const tile = this.gameState.tileSet.generateTile(index, playerConfigs.length);
-                if (tile) player.addTile(tile);
+                const tile = this.gameState.tileSet.generateTile(index, playerConfigs.length, this.gameState.tileCtx());
+                if (tile) player.tiles.push(tile);
             }
 
             return player;
@@ -109,52 +88,6 @@ export class PlayerManager {
         return this.players[this.currentPlayerIndex];
     }
 
-    nextTurn() {
-        this.currentPlayerIndex = (this.currentPlayerIndex + 1) % this.players.length;
-        return this.getCurrentPlayer();
-    }
-
-    initializeTurnTimer(timeLimit) {
-        this.timeLimit = timeLimit || 0;
-        this.timerEnabled = this.timeLimit > 0;
-        this.restartTurnTimer();
-    }
-
-    // Give the current player a full turn. Called on every turn change
-    // (place, skip, expiry). No-op when the timer is disabled.
-    restartTurnTimer() {
-        this.stopTurnTimer();
-        if (!this.timerEnabled || this.gameState._ended) return;
-
-        let timeLeft = this.timeLimit;
-        this.gameState.emit('turnTimerUpdate', timeLeft);
-        this.turnTimer = setInterval(() => {
-            timeLeft--;
-            this.gameState.emit('turnTimerUpdate', timeLeft);
-
-            if (timeLeft <= 0) {
-                this.stopTurnTimer();
-                // Expiry is a pass: same path as Skip (counts toward a full
-                // round of passes, then GameState.nextTurn()).
-                this.skipTurn();
-            }
-        }, 1000);
-    }
-
-    stopTurnTimer() {
-        if (this.turnTimer) {
-            clearInterval(this.turnTimer);
-            this.turnTimer = null;
-        }
-    }
-
-    replaceTile(playerId, oldTileId, newTile) {
-        const player = this.players.find(p => p.id === playerId);
-        if (player) {
-            player.removeTile(oldTileId);
-            if (newTile) player.addTile(newTile);
-        }
-    }
 
     _makeSpecialTile(type) {
         const specs = {
@@ -163,7 +96,7 @@ export class PlayerManager {
             centreSquare: { key: 'cross',     sides: ['street','street','street','street'],              centerPattern: 'squares'  },
         };
         const spec = specs[type] || specs.townSquare;
-        return { id: generateId(), key: spec.key, type: 'normal', sides: spec.sides, centerPattern: spec.centerPattern, isSpecialStart: true };
+        return { id: this.gameState.tileCtx().newId(), key: spec.key, type: 'normal', sides: spec.sides, centerPattern: spec.centerPattern, isSpecialStart: true };
     }
 
     _dealSpecialTiles(player, playerIndex, config) {
@@ -173,7 +106,7 @@ export class PlayerManager {
             const tile = this._makeSpecialTile(type);
             tile.backgroundColor = player.color;
             specials.push(tile);
-            this.gameState.tileSet.notifyTileDealt?.(playerIndex, tile);
+            this.gameState.tileSet.notifyTileDealt?.(playerIndex, tile, this.gameState.state.tileCounts);
         }
         player.tiles.unshift(...specials); // prepend so they appear first in the rack
     }
@@ -182,41 +115,8 @@ export class PlayerManager {
         return this.players.find(p => p.id === playerId);
     }
 
-    skipTurn() {
-        const gs = this.gameState;
-        if (gs._ended) return;
-
-        // Every player passed in a row: nobody is going to move, end the game.
-        gs.consecutiveSkips = (gs.consecutiveSkips || 0) + 1;
-        if (gs.consecutiveSkips >= this.players.length) {
-            gs.endGame();
-        } else {
-            // Clears selection, restarts the timer, emits turnChange and
-            // checks game-over, exactly as after a placement.
-            gs.nextTurn();
-        }
-
-        // Online: a skip advances the turn — broadcast the new state.
-        this.gameState.onLocalCommit?.();
-    }
-
-    updatePlayerScore(playerId, points, bonusPoints = 0, breakdown = null) {
-        const player = this.getPlayerById(playerId);
-        if (player) {
-            player.addScore(points);
-            if (bonusPoints) player.bonusScore += bonusPoints;
-
-            // Tally what each score was made up of
-            if (Array.isArray(breakdown)) {
-                breakdown.forEach(({ key, label, points: p }) => {
-                    if (!p || !key) return;
-                    const entry = player.tally[key] || { label, points: 0 };
-                    entry.points += p;
-                    player.tally[key] = entry;
-                });
-            }
-
-            this.gameState.emit('scoreUpdate', player);
-        }
+    // Pass the turn: a 'skip' move (see moves.js). Kept here for callers.
+    skipTurn(reason = 'skip') {
+        return this.gameState.skipTurn(reason);
     }
 }

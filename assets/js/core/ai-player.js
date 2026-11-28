@@ -16,6 +16,8 @@
 //            keep the road network open and block opponents, rather than just
 //            grabbing the best immediate score.
 
+import { rotateSides } from '../utils/game-utils.js?v=4.43';
+
 const THINK_MS = 650;         // visible "thinking" pause before an AI plays
 const THINK_JITTER_MS = 450;  // a little randomness so it feels less robotic
 const AI_PATH_BUDGET = 20000; // cap path-search work while weighing candidates
@@ -69,7 +71,8 @@ class SimGame {
     s.players = this.players.map(p => ({
       id: p.id, color: p.color, score: p.score, idx: p.idx, tiles: p.tiles.slice(),
     }));
-    s.bestPaths = new Map(this.bestPaths);
+    s.bestPaths = { ...this.bestPaths };
+    s.tileCounts = this.tileCounts; // replaced per MCTS iteration with a private copy
     return s;
   }
 }
@@ -121,11 +124,9 @@ export class AIController {
 
     const move = this.chooseMove(gs, player);
     if (!move) {
-      // No legal placement. If nobody can move (or the board is full) the game
-      // is over — end it rather than passing forever (matters for all-AI games,
-      // since skipTurn alone never triggers game-over detection).
-      if (gs.isGameOver?.()) gs.endGame();
-      else gs.playerManager.skipTurn(); // pass to a player who can move
+      // No legal placement: pass. A skip checks for game over, and a full
+      // round of passes ends the game, so all-AI games cannot loop.
+      gs.playerManager.skipTurn();
       return;
     }
 
@@ -210,15 +211,14 @@ export class AIController {
     // Nothing to search when there's only one legal move.
     if (rootMoves.length === 1) return this._resolveMove(gs, player, rootMoves[0]);
 
-    // State we temporarily borrow from the live objects and must hand back
-    // pristine: the scoring path map, the path-search budget and the tile
-    // generator's per-player counts (which enforce caps like one cross tile).
+    // The path-search budget is borrowed from the live scoring object and
+    // handed back. Tile caps come from the game's state.tileCounts; every
+    // simulation draws from its own copy, so the real game's caps and seeded
+    // RNG are never touched.
     const ps = scoring.pathScoring;
-    const realBestPaths = scoring.bestPaths;
     const realBudget = ps ? ps.searchBudget : null;
-    const realCounts = gs.tileSet ? gs.tileSet._tileCountsPerPlayer : null;
-    const canDraw = !!(gs.tileSet && typeof gs.tileSet.generateTile === 'function'
-                       && realCounts && typeof realCounts === 'object');
+    const realCounts = gs.state?.tileCounts || {};
+    const canDraw = !!(gs.tileSet && typeof gs.tileSet.generateTile === 'function');
 
     if (ps) ps.searchBudget = Math.min(realBudget ?? MCTS_PATH_BUDGET, MCTS_PATH_BUDGET);
 
@@ -234,23 +234,16 @@ export class AIController {
     try {
       while (iters < MCTS_MAX_ITERS && Date.now() < deadline) {
         iters++;
-        // Each simulation draws unknown future tiles from an isolated copy of
-        // the per-player counts, so the real game's tile caps are never spent.
-        if (canDraw) gs.tileSet._tileCountsPerPlayer = this._copyCounts(realCounts);
-        try {
-          const sim = sim0.clone();
-          const leaf = this._treePolicy(root, sim, player.id);
-          const reward = this._rollout(sim, player.id, rootDiff, canDraw);
-          this._backprop(leaf, reward);
-        } finally {
-          if (canDraw) gs.tileSet._tileCountsPerPlayer = realCounts;
-        }
+        const sim = sim0.clone();
+        // Each simulation draws unknown future tiles against an isolated copy
+        // of the per-player counts, so the real game's tile caps are never spent.
+        sim.tileCounts = this._copyCounts(realCounts);
+        const leaf = this._treePolicy(root, sim, player.id);
+        const reward = this._rollout(sim, player.id, rootDiff, canDraw);
+        this._backprop(leaf, reward);
       }
     } finally {
-      // Leave every borrowed object exactly as we found it.
-      scoring.bestPaths = realBestPaths;
       if (ps) ps.searchBudget = realBudget;
-      if (canDraw) gs.tileSet._tileCountsPerPlayer = realCounts;
     }
 
     const best = this._mostVisitedChild(root);
@@ -287,12 +280,10 @@ export class AIController {
     const oppThreatsRoot = bonusTilesForThreats.length
       ? this._opponentBorderThreats(sim, player, bonusTilesForThreats) : new Map();
 
-    const saved = scoring.bestPaths;
     const scored = pool.map(m => {
       const tile = player.tiles.find(t => t.id === m.tileId);
       let s = -Infinity;
       if (tile) {
-        scoring.bestPaths = new Map(sim.bestPaths);
         try {
           const r = scoring.calculateScore(sim, m.position, { ...tile, rotation: m.rotation });
           s = (typeof r === 'object') ? (r.total || 0) : (r || 0);
@@ -301,7 +292,6 @@ export class AIController {
       }
       return { m, s };
     });
-    scoring.bestPaths = saved; // restore the live map we borrowed
     scored.sort((a, b) => b.s - a.s);
     return scored.slice(0, width).map(x => x.m);
   }
@@ -322,8 +312,8 @@ export class AIController {
     sim.players = gs.playerManager.players.map((p, i) => ({
       id: p.id, color: p.color, score: p.score, idx: i, tiles: p.tiles.slice(),
     }));
-    sim.bestPaths = (scoring && scoring.bestPaths instanceof Map)
-      ? new Map(scoring.bestPaths) : new Map();
+    sim.bestPaths = { ...(gs.bestPaths || {}) };
+    sim.tileCounts = gs.state?.tileCounts || {};
     return sim;
   }
 
@@ -407,8 +397,8 @@ export class AIController {
     return best || moves[(Math.random() * moves.length) | 0];
   }
 
-  // Apply a move to a simulation: score it (with this sim's own path map swapped
-  // in so the live game is untouched), place the tile, spend it from the rack,
+  // Apply a move to a simulation: score it (scoring is pure; the sim records
+  // its own path progress), place the tile, spend it from the rack,
   // optionally draw a replacement, and advance the turn.
   _applyMove(sim, move, draw) {
     const player = sim.players[sim.currentPlayerIndex];
@@ -421,17 +411,13 @@ export class AIController {
     const placed = { ...tile, rotation: move.rotation };
 
     const scoring = sim.scoring;
-    const savedPaths = scoring.bestPaths;
-    scoring.bestPaths = sim.bestPaths;
     let total = 0;
     try {
       const r = scoring.calculateScore(sim, move.position, placed);
       total = (typeof r === 'object') ? (r.total || 0) : (r || 0);
+      if (r?.bestPath) sim.bestPaths = { ...sim.bestPaths, [r.bestPath.playerId]: r.bestPath.entry };
     } catch (_) {
       total = 0;
-    } finally {
-      sim.bestPaths = scoring.bestPaths; // capture path improvements this move made
-      scoring.bestPaths = savedPaths;    // hand the live map straight back
     }
 
     sim.boardState[move.position.y][move.position.x] = placed;
@@ -440,7 +426,7 @@ export class AIController {
 
     // Special starter tiles are never replenished; everything else draws anew.
     if (draw && !tile.isSpecialStart) {
-      const nt = sim.tileSet.generateTile(player.idx, sim.numPlayers);
+      const nt = sim.tileSet.generateTile(player.idx, sim.numPlayers, { counts: sim.tileCounts });
       if (nt) player.tiles.push(nt);
     }
 
@@ -655,10 +641,9 @@ export class AIController {
 
   // ---- Greedy enumeration (easy / normal / hard fallback) ------------------
 
-  // Enumerate every legal (tile, rotation, cell) and score it. Evaluation is
-  // side-effect free: the scoring system's path-bonus bookkeeping is snapshotted
-  // and restored between candidates so each is judged from the same baseline,
-  // and the path search budget is reduced so dense boards stay responsive.
+  // Enumerate every legal (tile, rotation, cell) and score it. Scoring is pure,
+  // so each candidate is judged from the same baseline; the path search budget
+  // is reduced so dense boards stay responsive.
   _enumerateMoves(gs, player) {
     const scoring = gs.scoringSystem;
     const ruleset = gs.ruleset;
@@ -668,8 +653,6 @@ export class AIController {
     const hasFrontier   = frontier.size > 0;
     const oppThreats    = this._opponentBorderThreats(gs, player, bonusTiles);
 
-    const snap = (scoring && scoring.bestPaths instanceof Map)
-      ? new Map(scoring.bestPaths) : null;
     const ps = scoring && scoring.pathScoring;
     const origBudget = ps ? ps.searchBudget : null;
     if (ps) ps.searchBudget = Math.min(origBudget ?? AI_PATH_BUDGET, AI_PATH_BUDGET);
@@ -687,7 +670,6 @@ export class AIController {
           const probe = { ...tile, rotation: rot };
           const cells = ruleset.getValidMoves(gs, probe);
           for (const pos of cells) {
-            if (snap) scoring.bestPaths = new Map(snap);
             const r = scoring.calculateScore(gs, pos, probe);
             const score = (typeof r === 'object') ? r.total : r;
             const fKey = `${pos.x},${pos.y}`;
@@ -713,7 +695,6 @@ export class AIController {
         }
       }
     } finally {
-      if (snap) scoring.bestPaths = new Map(snap); // leave scoring pristine
       if (ps) ps.searchBudget = origBudget;        // restore full-accuracy budget
     }
 
@@ -743,8 +724,6 @@ export class AIController {
   }
 
   _rotatedSides(sides, rotation) {
-    const s = [...sides];
-    for (let i = 0; i < (rotation || 0); i++) s.unshift(s.pop());
-    return s;
+    return rotateSides(sides, rotation);
   }
 }

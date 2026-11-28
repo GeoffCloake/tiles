@@ -1,3 +1,4 @@
+import { getRotatedSides } from '../utils/game-utils.js?v=4.43';
 // assets/js/scoring/path-scoring.js
 // Finds a player's longest continuous street path between their own
 // Centre Squares and Bonus Circles. Neutral starter tiles count as circle
@@ -12,11 +13,6 @@ class PathScoring {
     // Caps DFS node expansions per search so dense boards stay responsive;
     // when the cap is hit, the best path found so far is returned.
     this.searchBudget = searchBudget;
-    this.playerPaths = new Map(); // playerId -> last best path found
-  }
-
-  reset() {
-    this.playerPaths.clear();
   }
 
   findLongestPathForPlayer(gameState, playerId) {
@@ -25,7 +21,6 @@ class PathScoring {
     const bonusCircles = this.findSpecialTilesForPlayer(gameState, 'circles', playerColor);
 
     if (!centerSquares.length || !bonusCircles.length) {
-      this.playerPaths.set(playerId, null);
       return null;
     }
 
@@ -40,7 +35,6 @@ class PathScoring {
       }
     }
 
-    this.playerPaths.set(playerId, longestPath);
     return longestPath;
   }
 
@@ -125,7 +119,7 @@ class PathScoring {
   getConnectedNeighbors(gameState, position, fromPos = null, playerId = null) {
     const { x, y } = position;
     const currentTile = gameState.boardState[y][x];
-    const rotatedSides = this.getRotatedSides(currentTile);
+    const rotatedSides = getRotatedSides(currentTile);
     const neighbors = [];
 
     const directions = [
@@ -172,21 +166,12 @@ class PathScoring {
         neighborTile.ownedByIndex !== playerIndex
       ) continue;
 
-      const neighborSides = this.getRotatedSides(neighborTile);
+      const neighborSides = getRotatedSides(neighborTile);
       if (neighborSides[neighborEdge] === 'street') {
         neighbors.push({ x: newX, y: newY, tile: neighborTile });
       }
     }
     return neighbors;
-  }
-
-  getRotatedSides(tile) {
-    if (!tile) return [];
-    const sides = [...tile.sides];
-    if (tile.rotation) {
-      for (let i = 0; i < tile.rotation; i++) sides.unshift(sides.pop());
-    }
-    return sides;
   }
 
   calculatePathScore(path) {

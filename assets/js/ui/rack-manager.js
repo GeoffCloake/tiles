@@ -183,7 +183,7 @@ export class RackManager {
         // On-board count + dealt count
         if (gs) {
             const pi = gs.playerManager?.currentPlayerIndex ?? 0;
-            const dealt = gs.tileSet?._tileCountsPerPlayer?.[pi]?.[key] ?? 0;
+            const dealt = gs.state?.tileCounts?.[pi]?.[key] ?? 0;
             let onBoard = 0;
             if (gs.boardState) {
                 for (const row of gs.boardState) {

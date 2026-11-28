@@ -1,5 +1,6 @@
 // assets/js/rules/basic-rules.js
 import { Ruleset } from '../core/base-classes.js';
+import { getRotatedSides } from '../utils/game-utils.js?v=4.43';
 
 export class BasicRuleset extends Ruleset {
     constructor() {
@@ -74,7 +75,7 @@ export class BasicRuleset extends Ruleset {
             if (isBorder) {
                 // For Streets tileset
                 if (gameState.tileSet.name === 'Streets') {
-                    const rotatedSides = this.getRotatedSides(tile);
+                    const rotatedSides = getRotatedSides(tile);
                     // Check if any border-facing side is a street
                     if (x === 0 && rotatedSides[3] === 'street') return false;
                     if (x === gameState.boardSize - 1 && rotatedSides[1] === 'street') return false;
@@ -83,7 +84,7 @@ export class BasicRuleset extends Ruleset {
                 }
                 // For Shapes tileset
                 else if (gameState.tileSet.name === 'Shapes') {
-                    const rotatedSides = this.getRotatedSides(tile);
+                    const rotatedSides = getRotatedSides(tile);
                     // Check if any border-facing side is not blank
                     if (x === 0 && rotatedSides[3] !== 'Blank') return false;
                     if (x === gameState.boardSize - 1 && rotatedSides[1] !== 'Blank') return false;
@@ -168,28 +169,18 @@ export class BasicRuleset extends Ruleset {
 
             // Handle blank sides if allowed
             if (this.options.allowBlankMatches) {
-                if (tile.sides[tileEdge] === 'Blank' || adjacentTile.sides[adjacentEdge] === 'Blank') {
+                if (getRotatedSides(tile)[tileEdge] === 'Blank' || getRotatedSides(adjacentTile)[adjacentEdge] === 'Blank') {
                     return true;
                 }
             }
 
             // Get rotated sides for both tiles
-            let tileSides = this.getRotatedSides(tile);
-            let adjTileSides = this.getRotatedSides(adjacentTile);
+            const tileSides = getRotatedSides(tile);
+            const adjTileSides = getRotatedSides(adjacentTile);
             
             // Check if sides match
             return tileSides[tileEdge] === adjTileSides[adjacentEdge];
         });
-    }
-
-    getRotatedSides(tile) {
-        let sides = [...tile.sides];
-        if (tile.rotation) {
-            for (let i = 0; i < tile.rotation; i++) {
-                sides.unshift(sides.pop());
-            }
-        }
-        return sides;
     }
 
     getValidMoves(gameState, tile) {

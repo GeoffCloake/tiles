@@ -1,4 +1,5 @@
 // utils/initial-tiles-utils.js
+import { getRotatedSides } from './game-utils.js?v=4.43';
 
 /**
  * Generates and places initial tiles using the game's ruleset
@@ -41,7 +42,7 @@ export function generateValidInitialTiles(gameState, count) {
 
     // Shuffle positions
     for (let i = positions.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
+        const j = Math.floor(gameState.tileCtx().random() * (i + 1));
         [positions[i], positions[j]] = [positions[j], positions[i]];
     }
 
@@ -97,7 +98,7 @@ function generateBorderTiles(gameState) {
 
     // Try a bunch of random candidates at this cell
     for (let attempts = 0; attempts < 120; attempts++) {
-      const tile = gameState.tileSet.generateTile();
+      const tile = gameState.tileSet.generateTile(null, 1, gameState.tileCtx());
       tile.isStarterTile = true;
 
       for (let r = 0; r < 4; r++) {
@@ -167,7 +168,7 @@ function generateValidTile(gameState, position, placedTiles = new Map(), isBorde
 
     // Try multiple tiles until one fits
     for (let attempts = 0; attempts < 50; attempts++) {
-        const tile = gameState.tileSet.generateTile();
+        const tile = gameState.tileSet.generateTile(null, 1, gameState.tileCtx());
         tile.isStarterTile = true;
 
         // Try all possible rotations
@@ -253,10 +254,7 @@ function isValidTilePlacement(gameState, position, tile, placedTiles, isBorder) 
     const boardSize = gameState.boardSize;
 
     // Get rotated sides
-    let tileSides = [...tile.sides];
-    for (let i = 0; i < tile.rotation; i++) {
-        tileSides.unshift(tileSides.pop());
-    }
+    const tileSides = getRotatedSides(tile);
 
     // *** Global behavior for arrangement vs. edge rule ***
     // Apply edge rule ONLY if the Border Rule option is enabled.
@@ -303,10 +301,7 @@ function isValidTilePlacement(gameState, position, tile, placedTiles, isBorder) 
         }
 
         // Get rotated sides for adjacent tile
-        let adjSides = [...adjTile.sides];
-        for (let i = 0; i < adjTile.rotation; i++) {
-            adjSides.unshift(adjSides.pop());
-        }
+        const adjSides = getRotatedSides(adjTile);
 
         // If blanks are allowed to match, let those pass
         if (gameState.ruleset.options.allowBlankMatches) {

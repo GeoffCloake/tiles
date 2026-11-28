@@ -1,21 +1,21 @@
 // assets/js/main.js
-const VERSION = '4.42';
+const VERSION = '4.43';
 
 import { GameRegistry } from './core/game-registry.js';
-import { GameState } from './core/game-state.js?v=4.42';
-import { Player } from './core/player-state.js?v=4.42';
-import { StreetsTileSet } from './tile-sets/streets-tileset.js?v=4.23';
-import { ShapesTileSet } from './tile-sets/shapes-tileset.js';
-import { BasicRuleset } from './rules/basic-rules.js?v=4.09';
+import { GameState } from './core/game-state.js?v=4.43';
+import { StreetsTileSet } from './tile-sets/streets-tileset.js?v=4.43';
+import { ShapesTileSet } from './tile-sets/shapes-tileset.js?v=4.43';
+import { BasicRuleset } from './rules/basic-rules.js?v=4.43';
 import { StandardScoring } from './scoring/standard-scoring.js';
-import { StreetScoring } from './scoring/street-scoring.js?v=4.42';
+import { StreetScoring } from './scoring/street-scoring.js?v=4.43';
 import { BoardManager } from './ui/board-manager.js?v=4.22';
-import { RackManager } from './ui/rack-manager.js?v=4.42';
+import { RackManager } from './ui/rack-manager.js?v=4.43';
 import { SetupManager } from './ui/setup-manager.js?v=4.24';
-import { PlayerUIManager } from './ui/player-ui.js?v=4.42';
+import { PlayerUIManager } from './ui/player-ui.js?v=4.43';
 import { TournamentManager } from './core/tournament.js';
-import { OnlineManager } from './net/online-manager.js?v=4.36';
-import { AIController } from './core/ai-player.js?v=4.28';
+import { OnlineManager } from './net/online-manager.js?v=4.43';
+import { AIController } from './core/ai-player.js?v=4.43';
+import { TurnTimer } from './core/turn-timer.js?v=4.43';
 
 class Game {
   constructor() {
@@ -36,6 +36,7 @@ class Game {
     this._lastPlacedCell = null;
     this.online = null; // OnlineManager, set in initialize()
     this.ai = null;     // AIController, set in initialize()
+    this.turnTimer = new TurnTimer(); // outside GameState; rebound per game
   }
 
   async initialize() {
@@ -249,7 +250,7 @@ class Game {
   async _buildGame(cfg) {
     // Stop the previous game's turn timer so it can't keep ticking (and
     // advancing turns) behind the new game.
-    this.gameState?.playerManager?.stopTurnTimer();
+    this.turnTimer.detach();
 
     const tileSet = this.registry.getTileSet(cfg.tileSet);
     const ruleset = this.registry.getRuleset(cfg.ruleset);
@@ -298,9 +299,9 @@ class Game {
       rackSize: cfg.rackSize,
       maxTilesPerPlayer: cfg.maxTilesPerPlayer || 0,
       players: cfg.players,
-      enableTimer: cfg.enableTimer,
-      timeLimit: cfg.timeLimit,
       specialStartTiles: cfg.specialStartTiles || null,
+      seed: cfg.seed, // undefined = fresh random seed
+      rulesConfig: this._rulesConfig(cfg),
       ...(initialTilesArg ? { initialTiles: initialTilesArg } : {}) // only when needed
     });
 
@@ -354,6 +355,9 @@ class Game {
     // controller stands down while a network match is active).
     this.ai?.attach(this.gameState);
 
+    // Turn timer (local games; online matches run without one).
+    this.turnTimer.attach(this.gameState, cfg.enableTimer ? cfg.timeLimit : 0);
+
     // Sync button states: settings buttons are locked for non-host online players
     // because scoring/config changes on their device would affect their turn's
     // calculations, creating a fairness issue.
@@ -399,6 +403,18 @@ class Game {
     const active = standardActive || specialActive;
     const zone = (active && opts.startZoneSize) ? ruleset._getStartZone(this.gameState.boardSize) : null;
     this.boardManager?.updateZoneOverlay(active, zone);
+  }
+
+  // The plain settings that shape play, recorded on the game state so a saved
+  // or synced game carries the rules it was played under.
+  _rulesConfig(cfg) {
+    const clone = (v) => (v == null ? null : JSON.parse(JSON.stringify(v)));
+    return {
+      tileSet: cfg.tileSet, ruleset: cfg.ruleset,
+      tileSetOptions: clone(cfg.tileSetOptions), rulesetOptions: clone(cfg.rulesetOptions),
+      scoringOptions: clone(cfg.scoringOptions),
+      enableTimer: !!cfg.enableTimer, timeLimit: cfg.timeLimit || 0,
+    };
   }
 
   _normalizeConfig(config) {
@@ -534,19 +550,77 @@ class Game {
     banner.innerHTML = `${label}<span class="code">Room ${this.online.code}</span>`;
   }
 
+  // ---- Save / restore (local games) ----
+
+  // The whole game as a JSON string: board, racks, scores, turn, tile counts,
+  // path progress, RNG, rules config and move log.
+  serializeGame() {
+    return this.gameState ? JSON.stringify(this.gameState.toJSON()) : null;
+  }
+
+  // Rebuild a local game from serializeGame() output. Play continues exactly
+  // as it would have (same next tiles, same scoring). Not for online matches.
+  restoreGame(json) {
+    if (this.online?.active) return false;
+    const state = typeof json === 'string' ? JSON.parse(json) : json;
+    const cfg = state?.config;
+    if (!cfg?.tileSet) return false;
+
+    this.turnTimer.detach();
+    this.ai?.detach();
+    const tileSet = this.registry.getTileSet(cfg.tileSet);
+    const ruleset = this.registry.getRuleset(cfg.ruleset || 'basic');
+    const scoringSystem = this.registry.getScoringSystemForTileSet(cfg.tileSet);
+    if (tileSet && cfg.tileSetOptions) tileSet.updateOptions(cfg.tileSetOptions);
+    if (ruleset && cfg.rulesetOptions) ruleset.options = { ...ruleset.options, ...cfg.rulesetOptions };
+    if (scoringSystem && cfg.scoringOptions) scoringSystem.options = { ...scoringSystem.options, ...cfg.scoringOptions };
+    tileSet?.onNewGame?.();
+    scoringSystem?.onNewGame?.();
+
+    if (this._lastPlacedCell) {
+      this._lastPlacedCell.classList.remove('last-placed');
+      this._lastPlacedCell = null;
+    }
+
+    this.gameState = new GameState({ tileSet, ruleset, scoringSystem, boardSize: state.boardSize, rackSize: state.rackSize });
+    this.gameState.loadState(state);
+    this.tournament = null;
+
+    this.setupGameStateListeners();
+    this.boardManager.initialize(this.gameState);
+    this._updateZoneOverlay();
+    this.rackManager.initialize(this.gameState);
+    this.playerUIManager.initialize(this.gameState);
+    this.selectedPathPlayerId = null;
+    this._updatePathPlayerIndicators();
+    this.updateUIForCurrentPlayer();
+    this._updateRoundIndicator();
+    this.refreshPathHighlights();
+
+    document.getElementById('setup-screen')?.style.setProperty('display', 'none');
+    document.getElementById('quick-start-screen')?.style.setProperty('display', 'none');
+    document.getElementById('game')?.style.setProperty('display', 'flex');
+
+    if (!this.gameState._ended) {
+      this.ai?.attach(this.gameState);
+      this.turnTimer.attach(this.gameState, cfg.enableTimer ? cfg.timeLimit : 0);
+    }
+    return true;
+  }
+
   // ---- Online game construction / adoption ----
 
   // Host path: build the game normally (deals initial tiles) then wire the
   // online broadcast hook. The snapshot is pushed by the OnlineManager.
   buildHostedGame(config) {
     this._buildGame({ ...config, tournament: null });
-    this.gameState.onLocalCommit = () => this.online.pushLocalMove();
+    this.gameState.onLocalCommit = (move) => this.online.pushLocalMove(move);
   }
 
   // Joiner path: build scaffolding WITHOUT dealing (no players/initialTiles),
   // then adopt the host's snapshot and initialise the managers once.
   buildJoinedGame(config, snapshot) {
-    this.gameState?.playerManager?.stopTurnTimer();
+    this.turnTimer.detach();
 
     const tileSet = this.registry.getTileSet(config.tileSet);
     const ruleset = this.registry.getRuleset(config.ruleset);
@@ -571,7 +645,7 @@ class Game {
     this._updateZoneOverlay();
     this.rackManager.initialize(this.gameState);
     this.playerUIManager.initialize(this.gameState);
-    this.gameState.onLocalCommit = () => this.online.pushLocalMove();
+    this.gameState.onLocalCommit = (move) => this.online.pushLocalMove(move);
 
     this.tournament = null;
     this._updateRoundIndicator();
@@ -595,18 +669,19 @@ class Game {
     this._refreshOnlineView();
   }
 
+  // Adopt the full game state from a snapshot. Tile counts, path progress,
+  // RNG and end-of-game now travel inside the state; the room-level fields
+  // are only a fallback for snapshots from older clients.
   _applyOnlineSnapshotData(snapshot) {
     const s = snapshot.state;
     if (!s) return;
-    const gs = this.gameState;
-    gs.boardState = s.boardState;
-    gs.firstMove = s.firstMove;
-    gs.consecutiveSkips = s.consecutiveSkips || 0;
-    gs.playerManager.players = (s.players || []).map(p => Player.fromJSON(p));
-    gs.playerManager.currentPlayerIndex = s.currentPlayerIndex || 0;
-    gs._ended = !!snapshot.ended;
-    gs._finalScores = snapshot.finalScores || null;
-    if (snapshot.tileCounts && gs.tileSet.importCounts) gs.tileSet.importCounts(snapshot.tileCounts);
+    const merged = { ...s };
+    if (!merged.tileCounts && snapshot.tileCounts) merged.tileCounts = snapshot.tileCounts;
+    if (!('ended' in s)) {
+      merged.ended = !!snapshot.ended;
+      merged.finalScores = snapshot.finalScores || null;
+    }
+    this.gameState.loadState(merged);
   }
 
   _refreshOnlineView() {
