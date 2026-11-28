@@ -17,6 +17,8 @@ export class GameState {
         this.selectedTile = null;
         this.currentRotation = 0;
         this.firstMove = true;
+        // Passes in a row (skip or timer expiry). A full round of passes ends the game.
+        this.consecutiveSkips = 0;
 
         // Online play: when locked, local input (select/rotate/place) is ignored
         // because it isn't this device's turn. Set by the OnlineManager.
@@ -227,6 +229,7 @@ export class GameState {
             this.firstMove = false;
         }
 
+        this.consecutiveSkips = 0;
         this.nextTurn();
 
         this.emit('tilePlaced', { position, tile: rotatedTile, score: score + claimScore, bonus: bonus + claimScore, breakdown, claimed });
@@ -323,7 +326,8 @@ export class GameState {
             boardState: this.boardState,
             players: this.playerManager.players,
             currentPlayerIndex: this.playerManager.currentPlayerIndex,
-            firstMove: this.firstMove
+            firstMove: this.firstMove,
+            consecutiveSkips: this.consecutiveSkips
         };
     }
 
@@ -339,6 +343,7 @@ export class GameState {
         gameState.playerManager.players = json.players;
         gameState.playerManager.currentPlayerIndex = json.currentPlayerIndex;
         gameState.firstMove = json.firstMove;
+        gameState.consecutiveSkips = json.consecutiveSkips || 0;
 
         return gameState;
     }

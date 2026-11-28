@@ -601,6 +601,7 @@ class Game {
     const gs = this.gameState;
     gs.boardState = s.boardState;
     gs.firstMove = s.firstMove;
+    gs.consecutiveSkips = s.consecutiveSkips || 0;
     gs.playerManager.players = (s.players || []).map(p => Player.fromJSON(p));
     gs.playerManager.currentPlayerIndex = s.currentPlayerIndex || 0;
     gs._ended = !!snapshot.ended;

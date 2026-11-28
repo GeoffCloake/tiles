@@ -134,9 +134,9 @@ export class PlayerManager {
 
             if (timeLeft <= 0) {
                 this.stopTurnTimer();
-                // Route through GameState so selection is cleared, the timer
-                // restarts and game-over is checked like any other turn change.
-                this.gameState.nextTurn();
+                // Expiry is a pass: same path as Skip (counts toward a full
+                // round of passes, then GameState.nextTurn()).
+                this.skipTurn();
             }
         }, 1000);
     }
@@ -183,10 +183,18 @@ export class PlayerManager {
     }
 
     skipTurn() {
-        const nextPlayer = this.nextTurn();
-        this.gameState.emit('turnChange', nextPlayer);
+        const gs = this.gameState;
+        if (gs._ended) return;
 
-        this.restartTurnTimer();
+        // Every player passed in a row: nobody is going to move, end the game.
+        gs.consecutiveSkips = (gs.consecutiveSkips || 0) + 1;
+        if (gs.consecutiveSkips >= this.players.length) {
+            gs.endGame();
+        } else {
+            // Clears selection, restarts the timer, emits turnChange and
+            // checks game-over, exactly as after a placement.
+            gs.nextTurn();
+        }
 
         // Online: a skip advances the turn — broadcast the new state.
         this.gameState.onLocalCommit?.();
