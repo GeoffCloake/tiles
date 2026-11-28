@@ -94,20 +94,20 @@ export class StreetScoring extends AdjacencyScoring {
         const player = gameState.getCurrentPlayer();
         if (!player) return [];
 
-        // Search with the candidate tile on the board; the actual placement
-        // happens after scoring, so restore the cell afterwards.
-        const previous = gameState.boardState[position.y][position.x];
-        gameState.boardState[position.y][position.x] = tile;
-        const longestPath = this.pathScoring.findLongestPathForPlayer(gameState, player.id);
+        // Search a copy of the board with the candidate tile on it; the live
+        // board is never touched (the actual placement happens after scoring).
+        // Object.create keeps every other gameState field/method via the prototype.
+        const view = Object.create(gameState);
+        view.boardState = gameState.boardState.map(row => row.slice());
+        view.boardState[position.y][position.x] = tile;
+        const longestPath = this.pathScoring.findLongestPathForPlayer(view, player.id);
 
-        // Check endpoint while tile is still on the board (bonus tiles are pre-placed).
+        // Check endpoint with the candidate tile in place (bonus tiles are pre-placed).
         let endIsBonusTile = false;
         if (longestPath && longestPath.length > 0) {
             const endPos = longestPath[longestPath.length - 1];
-            endIsBonusTile = !!gameState.boardState[endPos?.y]?.[endPos?.x]?.isBonusTile;
+            endIsBonusTile = !!view.boardState[endPos?.y]?.[endPos?.x]?.isBonusTile;
         }
-
-        gameState.boardState[position.y][position.x] = previous;
 
         if (!longestPath) return [];
 
