@@ -1,5 +1,5 @@
 // assets/js/main.js
-const VERSION = '4.42';
+const VERSION = '4.43';
 
 import { GameRegistry } from './core/game-registry.js';
 import { GameState } from './core/game-state.js?v=4.43';
@@ -548,6 +548,64 @@ class Game {
     banner.classList.toggle('waiting', !myTurn);
     const label = myTurn ? '▶ Your turn' : `Waiting for ${currentPlayer?.name || '…'}`;
     banner.innerHTML = `${label}<span class="code">Room ${this.online.code}</span>`;
+  }
+
+  // ---- Save / restore (local games) ----
+
+  // The whole game as a JSON string: board, racks, scores, turn, tile counts,
+  // path progress, RNG, rules config and move log.
+  serializeGame() {
+    return this.gameState ? JSON.stringify(this.gameState.toJSON()) : null;
+  }
+
+  // Rebuild a local game from serializeGame() output. Play continues exactly
+  // as it would have (same next tiles, same scoring). Not for online matches.
+  restoreGame(json) {
+    if (this.online?.active) return false;
+    const state = typeof json === 'string' ? JSON.parse(json) : json;
+    const cfg = state?.config;
+    if (!cfg?.tileSet) return false;
+
+    this.turnTimer.detach();
+    this.ai?.detach();
+    const tileSet = this.registry.getTileSet(cfg.tileSet);
+    const ruleset = this.registry.getRuleset(cfg.ruleset || 'basic');
+    const scoringSystem = this.registry.getScoringSystemForTileSet(cfg.tileSet);
+    if (tileSet && cfg.tileSetOptions) tileSet.updateOptions(cfg.tileSetOptions);
+    if (ruleset && cfg.rulesetOptions) ruleset.options = { ...ruleset.options, ...cfg.rulesetOptions };
+    if (scoringSystem && cfg.scoringOptions) scoringSystem.options = { ...scoringSystem.options, ...cfg.scoringOptions };
+    tileSet?.onNewGame?.();
+    scoringSystem?.onNewGame?.();
+
+    if (this._lastPlacedCell) {
+      this._lastPlacedCell.classList.remove('last-placed');
+      this._lastPlacedCell = null;
+    }
+
+    this.gameState = new GameState({ tileSet, ruleset, scoringSystem, boardSize: state.boardSize, rackSize: state.rackSize });
+    this.gameState.loadState(state);
+    this.tournament = null;
+
+    this.setupGameStateListeners();
+    this.boardManager.initialize(this.gameState);
+    this._updateZoneOverlay();
+    this.rackManager.initialize(this.gameState);
+    this.playerUIManager.initialize(this.gameState);
+    this.selectedPathPlayerId = null;
+    this._updatePathPlayerIndicators();
+    this.updateUIForCurrentPlayer();
+    this._updateRoundIndicator();
+    this.refreshPathHighlights();
+
+    document.getElementById('setup-screen')?.style.setProperty('display', 'none');
+    document.getElementById('quick-start-screen')?.style.setProperty('display', 'none');
+    document.getElementById('game')?.style.setProperty('display', 'flex');
+
+    if (!this.gameState._ended) {
+      this.ai?.attach(this.gameState);
+      this.turnTimer.attach(this.gameState, cfg.enableTimer ? cfg.timeLimit : 0);
+    }
+    return true;
   }
 
   // ---- Online game construction / adoption ----
